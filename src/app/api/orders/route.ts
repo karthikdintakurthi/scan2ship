@@ -8,6 +8,7 @@ import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middlew
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 import { WebhookService } from '@/lib/webhook-service';
 import { getCatalogApiKey } from '@/lib/cross-app-auth';
+import { normalizeProductDetails } from '@/lib/product-details';
 
 const delhiveryService = new DelhiveryService();
 
@@ -44,6 +45,11 @@ export async function POST(request: NextRequest) {
 
     const { client, user } = auth;
     const orderData = await request.json();
+    try {
+      orderData.product_details = normalizeProductDetails(orderData.product_details) ?? null;
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
 
     console.log('📦 [API_ORDERS_POST] Creating order for client ID:', client.id);
 
@@ -56,6 +62,23 @@ export async function POST(request: NextRequest) {
         error: 'Insufficient credits',
         details: `Order creation requires ${orderCreditCost} credits. Please contact your administrator to add more credits.`
       }, { status: 402 });
+    }
+
+    // Verify the running client and database before any billable carrier call.
+    // A dev server can retain an old Prisma instance after client regeneration.
+    try {
+      if (!prisma.orders.fields?.product_details) {
+        throw new Error('Prisma Client is stale: regenerate it and restart the server');
+      }
+      await prisma.orders.findFirst({
+        where: { clientId: client.id },
+        select: { product_details: true }
+      });
+    } catch (storageError) {
+      console.error('Order storage readiness check failed:', storageError);
+      return NextResponse.json({
+        error: 'Order creation is temporarily unavailable. Please try again shortly.'
+      }, { status: 503 });
     }
 
     // Validate required fields
@@ -342,6 +365,7 @@ export async function POST(request: NextRequest) {
           courierService: updatedOrder.courier_service,
           pickupLocation: updatedOrder.pickup_location,
           packageValue: updatedOrder.package_value,
+          productDetails: updatedOrder.product_details,
           weight: updatedOrder.weight,
           totalItems: updatedOrder.total_items,
           isCod: updatedOrder.is_cod,

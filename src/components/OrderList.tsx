@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import ExcelJS from 'exceljs'
 import TrackingModal from './TrackingModal'
 import ImageModal from './ImageModal'
+import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 
 
 interface Order {
@@ -55,6 +56,7 @@ interface Order {
   shipment_width?: number
   shipment_height?: number
   product_description?: string
+  product_details?: string | null
   return_address?: string
   return_pincode?: string
   fragile_shipment?: boolean
@@ -720,8 +722,18 @@ export default function OrderList() {
         throw new Error('Authentication token not found. Please log in again.');
       }
 
+      // Send only changed fields, so local notes don't trigger a carrier update.
+      const changes = Object.fromEntries(Object.entries(editFormData).filter(([key, value]) =>
+        (value ?? '') !== (selectedOrder[key as keyof Order] ?? '')
+      ));
+      if (Object.keys(changes).length === 0) {
+        setIsEditMode(false);
+        return;
+      }
+      const needsCarrierUpdate = Object.keys(changes).some(field => field !== 'product_details');
+
       // If order has Delhivery tracking code, update Delhivery first, then update database
-      if (selectedOrder.delhivery_waybill_number && selectedOrder.courier_service && typeof selectedOrder.courier_service === 'string' && selectedOrder.courier_service.toLowerCase() === 'delhivery') {
+      if (needsCarrierUpdate && selectedOrder.delhivery_waybill_number && selectedOrder.courier_service && typeof selectedOrder.courier_service === 'string' && selectedOrder.courier_service.toLowerCase() === 'delhivery') {
         console.log('🔄 [ORDER_UPDATE] Delhivery order detected - updating Delhivery first')
         
         // Create updated order data for Delhivery call
@@ -743,12 +755,12 @@ export default function OrderList() {
               'Authorization': `Bearer ${token}`,
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify(editFormData),
+            body: JSON.stringify(changes),
           })
 
           if (response.ok) {
             const updatedOrder = await response.json()
-            setSelectedOrder(updatedOrder)
+            setSelectedOrder({ ...updatedOrder, products: selectedOrder.products })
             setIsEditMode(false)
             setEditFormData({})
             
@@ -773,12 +785,12 @@ export default function OrderList() {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(editFormData),
+          body: JSON.stringify(changes),
         })
 
         if (response.ok) {
           const updatedOrder = await response.json()
-          setSelectedOrder(updatedOrder)
+          setSelectedOrder({ ...updatedOrder, products: selectedOrder.products })
           setIsEditMode(false)
           setEditFormData({})
           
@@ -1076,87 +1088,25 @@ export default function OrderList() {
 
   const createCombinedLabelsHTML = async (labelContents: Array<{orderId: number, waybill: string, htmlContent: string}>, isThermal: boolean = false, isA5: boolean = false, isR4: boolean = false) => {
     try {
-      // Create a combined HTML page with all labels
+      // Merge document bodies and styles, rather than nesting complete HTML documents.
+      // This preserves each format's page size and multiline product details.
+      const documents = labelContents.map(label => new DOMParser().parseFromString(label.htmlContent, 'text/html'))
+      const styles = [...new Set(documents.flatMap(doc => Array.from(doc.querySelectorAll('style')).map(style => style.textContent || '')))].join('\n')
       const combinedHTML = `
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Bulk ${isThermal ? 'Thermal' : isA5 ? 'A5 Label' : isR4 ? '4R Label' : 'Standard'} Labels & Waybills - ${labelContents.length} Orders</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            margin: 0;
-            padding: ${isThermal || isA5 || isR4 ? '0' : '20px'};
-            background-color: #f5f5f5;
-        }
-        .page-break {
-            page-break-before: always;
-        }
-        .page-break:first-child {
-            page-break-before: avoid;
-        }
-        .label-container {
-            background-color: white;
-            margin-bottom: ${isThermal || isA5 ? '0' : '20px'};
-            border-radius: ${isThermal || isA5 ? '0' : '8px'};
-            box-shadow: ${isThermal || isA5 ? 'none' : '0 2px 10px rgba(0,0,0,0.1)'};
-            border: ${isThermal || isA5 ? 'none' : '2px solid #333'};
-            ${isThermal ? 'width: 80mm; max-width: 80mm; margin: 0 auto;' : ''}
-            ${isA5 ? 'width: 148mm; max-width: 148mm; margin: 0 auto;' : ''}
-        }
-        .label-header {
-            text-align: center;
-            padding: 10px;
-            background-color: #f0f0f0;
-            border-bottom: 1px solid #ddd;
-            font-weight: bold;
-        }
-        ${isThermal ? `
-        @page {
-            size: 80mm auto;
-            margin: 0;
-        }
-        @media print {
-            body {
-                margin: 0;
-                padding: 0;
-            }
-            .label-container {
-                page-break-inside: avoid;
-                margin: 0;
-            }
-        }
-        ` : isA5 ? `
-        @page {
-            size: A5;
-            margin: 10mm;
-        }
-        @media print {
-            body {
-                margin: 0;
-                padding: 0;
-            }
-            .label-container {
-                page-break-inside: avoid;
-                margin: 0;
-            }
-        }
-        ` : ''}
+    <title>Bulk ${isThermal ? 'Thermal' : isA5 ? 'A5' : isR4 ? '4R' : 'Standard'} Waybills</title>
+    <style>${styles}
+        .bulk-label + .bulk-label { break-before: page; page-break-before: always; }
     </style>
 </head>
-<body>
-
-    
-    ${labelContents.map((label, index) => `
-        <div class="label-container ${index > 0 ? 'page-break' : ''}">
-            ${label.htmlContent}
-        </div>
-    `).join('')}
+<body style="height:auto;max-height:none;margin:0;padding:0">
+    ${documents.map(doc => `<div class="bulk-label">${doc.body.innerHTML}</div>`).join('')}
 </body>
-</html>
-      `
-      
+</html>`
+
       return combinedHTML
       
     } catch (error) {
@@ -1246,6 +1196,7 @@ export default function OrderList() {
         resellerMobile: order.reseller_mobile || '',
         createdDate: new Date(order.created_at).toLocaleDateString('en-IN'),
         productDescription: order.product_description || '',
+        productDetails: order.product_details || '',
         delhiveryWaybill: order.delhivery_waybill_number || '',
         delhiveryOrderId: order.delhivery_order_id || '',
         delhiveryStatus: order.tracking_status || '',
@@ -1286,6 +1237,7 @@ export default function OrderList() {
         { header: 'Reseller Mobile', key: 'resellerMobile', width: 15 },
         { header: 'Created Date', key: 'createdDate', width: 15 },
         { header: 'Product Description', key: 'productDescription', width: 25 },
+        { header: 'Product Details', key: 'productDetails', width: 45 },
         { header: 'Delhivery Waybill', key: 'delhiveryWaybill', width: 20 },
         { header: 'Delhivery Order ID', key: 'delhiveryOrderId', width: 20 },
         { header: 'Delhivery Status', key: 'delhiveryStatus', width: 15 },
@@ -1301,6 +1253,7 @@ export default function OrderList() {
 
       // Set column definitions
       worksheet.columns = columns
+      worksheet.getColumn('productDetails').alignment = { wrapText: true, vertical: 'top' }
 
       // Add data rows
       exportData.forEach(row => {
@@ -2407,6 +2360,7 @@ export default function OrderList() {
                             package_value: selectedOrder.package_value,
                             weight: selectedOrder.weight,
                             total_items: selectedOrder.total_items,
+                            product_details: selectedOrder.product_details || '',
                             is_cod: selectedOrder.is_cod,
                             cod_amount: selectedOrder.cod_amount,
                             tracking_id: selectedOrder.tracking_id,
@@ -2604,6 +2558,19 @@ export default function OrderList() {
                             className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                           />
                         </div>
+                        <div className="md:col-span-2">
+                          <label htmlFor="edit_product_details" className="font-medium">Product Details (Optional):</label>
+                          <textarea
+                            id="edit_product_details"
+                            rows={4}
+                            maxLength={PRODUCT_DETAILS_MAX_LENGTH}
+                            value={editFormData.product_details ?? ''}
+                            onChange={(e) => handleEditInputChange('product_details', e.target.value)}
+                            placeholder="Enter products, SKUs, quantities, or other product information…"
+                            className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                          <p className="text-xs text-gray-500">{(editFormData.product_details ?? '').length}/{PRODUCT_DETAILS_MAX_LENGTH} characters. Printed on the waybill when provided.</p>
+                        </div>
                         <div>
                           <label className="font-medium">COD:</label>
                           <input
@@ -2650,6 +2617,12 @@ export default function OrderList() {
                         <div><span className="font-medium">Package Value:</span> {formatCurrency(selectedOrder.package_value)}</div>
                         <div><span className="font-medium">Weight:</span> {selectedOrder.weight} g</div>
                         <div><span className="font-medium">Total Items:</span> {selectedOrder.total_items}</div>
+                        {selectedOrder.product_details && (
+                          <div className="md:col-span-2">
+                            <span className="font-medium">Product Details:</span>
+                            <p className="whitespace-pre-wrap break-words">{selectedOrder.product_details}</p>
+                          </div>
+                        )}
                         <div><span className="font-medium">COD:</span> {selectedOrder.is_cod ? 'Yes' : 'No'}</div>
                         {selectedOrder.is_cod && selectedOrder.cod_amount && (
                           <div><span className="font-medium">COD Amount:</span> {formatCurrency(selectedOrder.cod_amount)}</div>

@@ -18,6 +18,7 @@ export interface CustomerHistoryOrder {
   weight: number
   total_items: number
   product_description?: string | null
+  product_details?: string | null
   is_cod: boolean
   cod_amount?: number | null
   tracking_id?: string | null
@@ -248,6 +249,11 @@ function OrderDetail({ order }: { order: CustomerHistoryOrder }) {
       {order.product_description && (
         <div className="sm:col-span-2">
           <Field label="Product" value={order.product_description} />
+        </div>
+      )}
+      {order.product_details && (
+        <div className="sm:col-span-2 whitespace-pre-wrap break-words">
+          <Field label="Product Details" value={order.product_details} />
         </div>
       )}
       {order.reseller_name || order.reseller_mobile ? (

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { authenticateApiKey, hasPermission } from '@/lib/api-key-auth';
+import { normalizeProductDetails } from '@/lib/product-details';
 
 // GET /api/external/orders - Get orders using API key authentication
 export async function GET(request: NextRequest) {
@@ -62,6 +63,7 @@ export async function GET(request: NextRequest) {
           courier_service: true,
           pickup_location: true,
           package_value: true,
+          product_details: true,
           weight: true,
           total_items: true,
           is_cod: true,
@@ -108,6 +110,11 @@ export async function POST(request: NextRequest) {
     }
 
     const orderData = await request.json();
+    try {
+      orderData.product_details = normalizeProductDetails(orderData.product_details) ?? null;
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
 
     // Validate required fields
     const requiredFields = ['name', 'mobile', 'address', 'city', 'state', 'pincode', 'courier_service', 'pickup_location', 'package_value', 'weight', 'total_items'];
@@ -177,6 +184,7 @@ export async function POST(request: NextRequest) {
         courier_service: order.courier_service,
         pickup_location: order.pickup_location,
         package_value: order.package_value,
+        product_details: order.product_details,
         weight: order.weight,
         total_items: order.total_items,
         is_cod: order.is_cod,

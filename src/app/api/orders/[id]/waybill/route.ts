@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client'
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 import jwt from 'jsonwebtoken'
+import { productDetailsHtml } from '@/lib/product-details'
 import bwipjs from '@bwip-js/node'
 import { generateThermalLabelHTML, createThermalLabelData } from '@/lib/thermal-label-generator'
 import { generateA5LabelHTML, createA5LabelData } from '@/lib/a5-label-generator'
@@ -249,6 +250,8 @@ function generateUniversalWaybillHTML(order: any, barcodeDataURL: string, courie
         </div>
         ` : ''}
         
+        ${productDetailsHtml(order.product_details)}
+
         <div class="reference" style="text-align: left; font-size: 20px; font-weight: 900;">
             <strong>Ref. No:</strong> ${order.reference_number || 'N/A'}
         </div>

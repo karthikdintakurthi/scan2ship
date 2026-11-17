@@ -9,6 +9,7 @@ import { getPickupLocationConfig } from '@/lib/pickup-location-config'
 import { getCourierServiceByValue, validateCourierServiceRestrictions } from '@/lib/courier-service-config'
 import { getOrderConfig, validateOrderData } from '@/lib/order-config'
 import { OrderItem } from '@/types/catalog'
+import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 
 
 
@@ -32,6 +33,7 @@ interface AddressFormData {
   cod_amount: string
   pickup_location: string
   product_description: string
+  product_details: string
   skip_tracking: boolean
 }
 
@@ -86,6 +88,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
     cod_amount: '',
     pickup_location: '', // Will be set by the hook
     product_description: '',
+    product_details: '',
     skip_tracking: false
   })
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
@@ -996,6 +999,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         reseller_name: resellerName,
         reseller_mobile: resellerMobile,
         product_description: formData.product_description,
+        product_details: formData.product_details,
         waybill: formData.tracking_number,
         reference_number: formData.reference_number,
         skip_tracking: formData.skip_tracking,
@@ -1137,6 +1141,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
           reseller_name: '',
           reseller_mobile: '',
           skip_tracking: false, // Reset skip tracking
+          product_details: '',
           // Keep Order Details fields unchanged (courier_service, package_value, weight, total_items, is_cod, cod_amount, product_description)
           // Keep pickup_location unchanged
         }))
@@ -1198,6 +1203,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
       reseller_name: '',
       reseller_mobile: '',
       skip_tracking: false, // Reset skip tracking
+      product_details: '',
       // Keep Order Details fields unchanged (package_value, weight, total_items, is_cod, cod_amount, product_description)
       // Keep pickup_location and courier_service unchanged (part of pickup location configuration)
     }))
@@ -1810,6 +1816,25 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
                 )}
               </div>
               
+              <div className="md:col-span-2">
+                <label htmlFor="product_details" className="block text-sm font-medium text-gray-700 mb-1">
+                  Product Details <span className="font-normal text-gray-500">(Optional)</span>
+                </label>
+                <textarea
+                  id="product_details"
+                  value={formData.product_details}
+                  onChange={(e) => handleInputChange('product_details', e.target.value)}
+                  rows={4}
+                  maxLength={PRODUCT_DETAILS_MAX_LENGTH}
+                  placeholder="Enter products, SKUs, quantities, or other product information…"
+                  aria-describedby="product_details_hint"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                />
+                <p id="product_details_hint" className="text-xs text-gray-500 mt-1">
+                  Printed on the waybill when provided. {formData.product_details.length}/{PRODUCT_DETAILS_MAX_LENGTH} characters.
+                </p>
+              </div>
+
               <div className="md:col-span-2">
                 <div className="flex items-center">
                   <input

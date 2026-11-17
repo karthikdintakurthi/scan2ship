@@ -118,6 +118,7 @@ export async function GET(request: NextRequest) {
         weight: true,
         total_items: true,
         product_description: true,
+        product_details: true,
         is_cod: true,
         cod_amount: true,
         tracking_id: true,

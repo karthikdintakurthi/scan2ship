@@ -4,6 +4,7 @@
  */
 
 import { indiaPostCustomerIdHeadingHtml } from '@/lib/india-post-customer-id'
+import { productDetailsHtml, productDetailsLabelStyle } from '@/lib/product-details'
 
 export interface ThermalLabelData {
   waybillNumber: string
@@ -23,6 +24,7 @@ export interface ThermalLabelData {
   referenceNumber?: string
   packageValue?: number
   quantity?: number
+  productDetails?: string | null
   date?: string
   logoInfo?: {
     url: string
@@ -287,7 +289,7 @@ function thermalLabelBody(data: ThermalLabelData, includeHeaderFlex: boolean): s
                     <div class="${paymentClass(data.paymentType)}">${paymentLine}</div>`
 
   return `
-            <div class="label-container">
+            <div class="label-container" style="${productDetailsLabelStyle(data.productDetails)}">
                 <div class="header">${headerInner}
                 </div>
 
@@ -317,6 +319,8 @@ function thermalLabelBody(data: ThermalLabelData, includeHeaderFlex: boolean): s
                     </div>
                 </div>
                 ` : ''}
+
+                ${productDetailsHtml(data.productDetails)}
 
                 ${data.referenceNumber || data.quantity || data.date ? `
                 <div class="reference-section">
@@ -406,6 +410,7 @@ export function createThermalLabelData(order: any, packageInfo: any): ThermalLab
     referenceNumber: packageInfo.oid || order.reference_number,
     packageValue: order.package_value,
     quantity: order.total_items,
+    productDetails: order.product_details,
     date: new Date().toLocaleDateString('en-IN', {
       year: 'numeric',
       month: '2-digit',
@@ -429,7 +434,7 @@ ${THERMAL_LABEL_CSS}
 </head>
 <body>
     ${labelDataArray.map((data) => `
-        <div class="label-page">
+        <div class="label-page" style="${productDetailsLabelStyle(data.productDetails)}">
 ${thermalLabelBody(data, true)}
         </div>
     `).join('')}

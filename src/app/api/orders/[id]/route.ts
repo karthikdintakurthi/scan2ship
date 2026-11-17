@@ -1,9 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
-import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
+import { authorizeUser, UserRole, PermissionLevel, type AuthenticatedUser } from '@/lib/auth-middleware';
+import { normalizeProductDetails } from '@/lib/product-details';
+import type { Prisma } from '@prisma/client';
 import { delhiveryService } from '@/lib/delhivery';
 import { getCatalogApiKey } from '@/lib/cross-app-auth';
+
+async function orderAccessWhere(id: number, user: AuthenticatedUser): Promise<Prisma.ordersWhereUniqueInput> {
+  const where: Prisma.ordersWhereUniqueInput = { id, clientId: user.clientId };
+  if (user.role === UserRole.CHILD_USER) {
+    // Match the ownership rules of the order list, including subgroup orders.
+    try {
+      const membership = await prisma.user_sub_groups.findFirst({
+        where: { userId: user.id }, select: { subGroups: { select: { name: true } } }
+      });
+      if (membership?.subGroups?.name) {
+        where.OR = [{ sub_group: membership.subGroups.name }, { created_by: user.id }];
+      } else {
+        where.created_by = user.id;
+      }
+    } catch {
+      where.created_by = user.id;
+    }
+  }
+  return where;
+}
+
+const EDITABLE_FIELDS = new Set([
+  'name', 'mobile', 'address', 'city', 'state', 'country', 'pincode',
+  'courier_service', 'pickup_location', 'package_value', 'weight', 'total_items',
+  'is_cod', 'cod_amount', 'tracking_id', 'reference_number', 'reseller_name',
+  'reseller_mobile', 'product_description', 'product_details'
+]);
 
 export async function GET(
   request: NextRequest,
@@ -37,8 +66,11 @@ export async function GET(
 
     const { id } = await params
     const orderId = parseInt(id)
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) {
+      return NextResponse.json({ error: 'Invalid order ID' }, { status: 400 });
+    }
     const order = await prisma.orders.findUnique({
-      where: { id: orderId }
+      where: await orderAccessWhere(orderId, authResult.user!)
     })
 
     if (!order) {
@@ -91,58 +123,32 @@ export async function PUT(
     const { id } = await params
     const orderId = parseInt(id)
     
-    // Log request headers
-    console.log('📋 [API_ORDERS_PUT] Request Headers:');
-    console.log('  Content-Type:', request.headers.get('content-type'));
-    console.log('  Authorization:', request.headers.get('authorization') ? 'Bearer [REDACTED]' : 'Not provided');
-    console.log('  User-Agent:', request.headers.get('user-agent'));
-    console.log('  X-Forwarded-For:', request.headers.get('x-forwarded-for'));
-    console.log('  X-Real-IP:', request.headers.get('x-real-ip'));
-    console.log('  Referer:', request.headers.get('referer'));
-    console.log('  Origin:', request.headers.get('origin'));
-    console.log('  Accept:', request.headers.get('accept'));
-    console.log('  Accept-Language:', request.headers.get('accept-language'));
-    console.log('  Accept-Encoding:', request.headers.get('accept-encoding'));
-    
-    // Log all headers for debugging
-    const allHeaders: Record<string, string> = {};
-    request.headers.forEach((value, key) => {
-      allHeaders[key] = value;
-    });
-    console.log('📋 [API_ORDERS_PUT] All Request Headers:', JSON.stringify(allHeaders, null, 2));
-    
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) {
+      return NextResponse.json({ error: 'Invalid order ID' }, { status: 400 });
+    }
     const body = await request.json()
-    
-    // Log the update payload
-    console.log('📦 [API_ORDERS_PUT] Update Order Payload:');
-    console.log('  Order ID:', orderId);
-    console.log('  Payload Size:', JSON.stringify(body).length, 'characters');
-    console.log('  Payload Structure:', JSON.stringify(body, null, 2));
-    
-    // Log individual fields for better debugging
-    console.log('🔍 [API_ORDERS_PUT] Payload Fields:');
-    Object.entries(body).forEach(([key, value]) => {
-      console.log(`  ${key}:`, value);
-    });
-    
-    // Log client information if available
-    if (authResult.user?.client) {
-      console.log('👤 [API_ORDERS_PUT] Client Information:');
-      console.log('  Client ID:', authResult.user.client.id);
-      console.log('  User ID:', authResult.user.id);
-      console.log('  User Email:', authResult.user.email);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid order update' }, { status: 400 });
+    }
+    if (Object.keys(body).some(field => !EDITABLE_FIELDS.has(field))) {
+      return NextResponse.json({ error: 'Order update contains non-editable fields' }, { status: 400 });
+    }
+    try {
+      const details = normalizeProductDetails(body.product_details);
+      if (details !== undefined) body.product_details = details;
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
+    const where = await orderAccessWhere(orderId, authResult.user!);
+    const existing = await prisma.orders.findUnique({ where, select: { id: true } });
+    if (!existing) {
+      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
     
     const order = await prisma.orders.update({
-      where: { id: orderId },
-      data: body
+      where,
+      data: { ...body, updated_at: new Date() }
     })
-
-    // Log the updated order
-    console.log('✅ [API_ORDERS_PUT] Order Updated Successfully:');
-    console.log('  Updated Order ID:', order.id);
-    console.log('  Updated Fields:', Object.keys(body).join(', '));
-    console.log('  Updated Order Data:', JSON.stringify(order, null, 2));
 
     return NextResponse.json(order)
   } catch (error) {

@@ -291,6 +291,7 @@ model orders {
   shipment_breadth         Float?
   shipment_height          Float?
   product_description      String?
+  product_details          String?               @db.Text
   return_address           String?
   return_pincode           String?
   fragile_shipment         Boolean               @default(false)

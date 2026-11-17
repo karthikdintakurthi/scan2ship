@@ -4,6 +4,7 @@
  */
 
 import { indiaPostCustomerIdHeadingHtml } from '@/lib/india-post-customer-id'
+import { productDetailsHtml, productDetailsLabelStyle } from '@/lib/product-details'
 
 export interface R4LabelData {
   waybillNumber: string
@@ -23,6 +24,7 @@ export interface R4LabelData {
   referenceNumber?: string
   packageValue?: number
   quantity?: number
+  productDetails?: string | null
   date?: string
   logoInfo?: {
     url: string
@@ -249,8 +251,8 @@ export function generateR4LabelHTML(data: R4LabelData): string {
         }
     </style>
 </head>
-<body>
-    <div class="label-container">
+<body style="${productDetailsLabelStyle(data.productDetails)}">
+    <div class="label-container" style="${productDetailsLabelStyle(data.productDetails)}">
         <!-- Header -->
         <div class="header">
             <div class="header-content">
@@ -297,6 +299,8 @@ export function generateR4LabelHTML(data: R4LabelData): string {
         </div>
         ` : ''}
         
+        ${productDetailsHtml(data.productDetails)}
+
         <!-- Reference Section -->
         ${data.referenceNumber ? `
         <div class="reference-section">
@@ -379,6 +383,7 @@ export function createR4LabelData(order: any, packageInfo: any): R4LabelData {
     referenceNumber: packageInfo.oid || order.reference_number,
     packageValue: order.package_value,
     quantity: order.total_items,
+    productDetails: order.product_details,
     date: new Date().toLocaleDateString('en-IN', {
       year: 'numeric',
       month: '2-digit',
@@ -598,10 +603,10 @@ export function generateBulkR4Labels(labelDataArray: R4LabelData[]): string {
         }
     </style>
 </head>
-<body>
+<body style="${productDetailsLabelStyle(labelDataArray.find(data => data.productDetails?.trim())?.productDetails)}">
     ${labelDataArray.map((data, index) => `
-    <div class="label-page">
-        <div class="label-container">
+    <div class="label-page" style="${productDetailsLabelStyle(data.productDetails)}">
+        <div class="label-container" style="${productDetailsLabelStyle(data.productDetails)}">
             <!-- Header -->
             <div class="header">
                 <div class="header-content">
@@ -648,7 +653,9 @@ export function generateBulkR4Labels(labelDataArray: R4LabelData[]): string {
             </div>
             ` : ''}
             
-            <!-- Reference Section -->
+            ${productDetailsHtml(data.productDetails)}
+
+        <!-- Reference Section -->
             ${data.referenceNumber ? `
             <div class="reference-section">
                 <div>Reference: ${data.referenceNumber}</div>
