@@ -1,7 +1,7 @@
 import type { dtdc_accounts, Prisma } from '@prisma/client'
 import { bookingPayload, sendBooking } from '@/lib/dtdc/booking'
 import { readCredentials, sealCredentials } from '@/lib/dtdc/credentials'
-import { normalizeTracking } from '@/lib/dtdc/tracking'
+import { normalizeTracking, trackDtdc } from '@/lib/dtdc/tracking'
 
 jest.mock('@/lib/prisma', () => ({ prisma: {} }))
 
@@ -20,9 +20,10 @@ const order: Prisma.ordersUncheckedCreateInput = {
 
 describe('DTDC booking', () => {
   it('binds encrypted credentials to client, pickup and environment', () => {
-    const secrets = { apiKey: 'key-abc', username: 'user', password: 'pass' }
+    const secrets = { apiKey: 'key-abc', trackingToken: 'token-abc' }
     const credentials = sealCredentials(account, secrets)
     expect(credentials).not.toContain(secrets.apiKey)
+    expect(credentials).not.toContain(secrets.trackingToken)
     expect(readCredentials({ ...account, credentials })).toEqual(secrets)
     for (const change of [{ clientId: 'other' }, { pickup: 'other' }, { production: true }]) {
       expect(() => readCredentials({ ...account, credentials, ...change })).toThrow()
@@ -71,6 +72,41 @@ describe('DTDC tracking', () => {
       { strCode: 'DLV', strAction: 'Delivered', strActionDate: '01022026', strActionTime: '1009', strNDCOTP: 'sensitive' }
     ]
   }
+  it.each([false, true])('uses the issued token in a single tracking request (production=%s)', async production => {
+    const scoped = { ...account, production }
+    const credentials = sealCredentials(scoped, { apiKey: 'booking-key', trackingToken: 'issued.token+value=' })
+    const request = jest.mocked(fetch).mockClear()
+    request.mockResolvedValueOnce({ ok: true, status: 200, json: async () => result } as Response)
+    const data = await trackDtdc({ ...scoped, credentials }, 'ABC')
+    expect(data.current_status).toBe('Delivered')
+    expect(request).toHaveBeenCalledTimes(1)
+    const host = production ? 'https://blktracksvc.dtdc.com' : 'https://dtdcstagingapi.dtdc.com/dtdc-tracking-api'
+    expect(request).toHaveBeenCalledWith(host + '/dtdc-api/rest/JSONCnTrk/getTrackDetails', expect.objectContaining({
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-access-token': 'issued.token+value=' },
+      body: JSON.stringify({ trkType: 'cnno', strcnno: 'ABC', addtnlDtl: 'Y' })
+    }))
+    expect(JSON.stringify(data)).not.toContain('issued.token')
+  })
+
+  it('requires a direct token for legacy accounts and preserves their booking key', async () => {
+    const legacy = { apiKey: 'old-key', username: 'old-user', password: 'old-password' }
+    const credentials = sealCredentials(account, { ...legacy, trackingToken: '' })
+    const request = jest.mocked(fetch).mockClear()
+    expect(readCredentials({ ...account, credentials }).apiKey).toBe('old-key')
+    await expect(trackDtdc({ ...account, credentials }, 'ABC')).rejects.toThrow('add the DTDC tracking token')
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('reports a rejected token without retrying or revealing the secret', async () => {
+    const credentials = sealCredentials(account, { apiKey: 'booking-key', trackingToken: 'expired-token' })
+    const request = jest.mocked(fetch).mockClear()
+    request.mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+    await expect(trackDtdc({ ...account, credentials }, 'ABC')).rejects.toThrow(
+      'DTDC rejected the tracking token. Ask a super admin to update it.'
+    )
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it('returns only the modal fields with the latest scan first', () => {
     const data = normalizeTracking(result, 'ABC')
     expect(data.current_status).toBe('Delivered')

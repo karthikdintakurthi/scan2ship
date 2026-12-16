@@ -22,11 +22,21 @@ export async function GET(request: NextRequest) {
     select: {
       companyName: true, phone: true, address: true, city: true, state: true, pincode: true,
       pickup_locations: { select: { value: true, label: true }, orderBy: { label: 'asc' } },
-      dtdc_accounts: { omit: { credentials: true } }
+      dtdc_accounts: true
     }
   })
   if (!client) return error('Client not found', 404)
-  return NextResponse.json(client, { headers: { 'Cache-Control': 'private, no-store' } })
+  const { dtdc_accounts, ...details } = client
+  try {
+    const accounts = dtdc_accounts.map(account => {
+      const { trackingToken } = readCredentials(account)
+      const { credentials: _credentials, ...settings } = account
+      return { ...settings, hasTrackingToken: Boolean(trackingToken) }
+    })
+    return NextResponse.json({ ...details, dtdc_accounts: accounts }, { headers: { 'Cache-Control': 'private, no-store' } })
+  } catch {
+    return error('Unable to read DTDC settings. Check the server encryption key.', 500)
+  }
 }
 
 export async function PUT(request: NextRequest) {
@@ -59,11 +69,11 @@ export async function PUT(request: NextRequest) {
     const previous = existing && readCredentials(existing)
     const secrets = {
       apiKey: field('apiKey') || previous?.apiKey || '',
-      username: field('username') || previous?.username || '',
-      password: (typeof body.password === 'string' && body.password) || previous?.password || ''
+      trackingToken: field('trackingToken') || previous?.trackingToken || ''
     }
-    if (Object.values(secrets).some(v => !v.trim() || v.length > 2048 || /[\r\n]/.test(v))) {
-      return error('Provide the booking API key and both tracking credentials.')
+    if (!/^[!-~]{1,2048}$/.test(secrets.apiKey)) return error('Provide a valid DTDC booking API key.')
+    if (!/^[!-~]{1,16384}$/.test(secrets.trackingToken)) {
+      return error('Enter the tracking token supplied by DTDC without a Bearer prefix or spaces.')
     }
     const data = { ...fields, enabled: body.enabled, riskSurcharge: body.riskSurcharge,
       credentials: sealCredentials(scope, secrets) }

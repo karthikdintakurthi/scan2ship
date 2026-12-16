@@ -1,46 +1,7 @@
-import https from 'node:https'
 import type { dtdc_accounts } from '@prisma/client'
-import { readCredentials, type Credentials } from './credentials'
+import { readCredentials } from './credentials'
 
 export class TrackingError extends Error {}
-
-// DTDC requires credentials in the URL. Keep this request out of Next's fetch
-// cache and fetch request logs. Never propagate the original network error.
-async function authenticate(host: string, credentials: Credentials) {
-  const query = new URLSearchParams({ username: credentials.username, password: credentials.password })
-  const url = host + '/dtdc-api/api/dtdc/authenticate?' + query
-  const invalid = new TrackingError('DTDC tracking login failed. Check the tracking credentials.')
-  return new Promise<string>((resolve, reject) => {
-    const req = https.get(url, {
-      signal: AbortSignal.timeout(7000), headers: { 'Cache-Control': 'no-store' }
-    }, res => {
-      if (res.statusCode !== 200) {
-        res.resume()
-        reject(invalid)
-        return
-      }
-      let body = ''
-      res.setEncoding('utf8')
-      res.on('data', chunk => {
-        body += chunk
-        if (body.length > 16384) res.destroy(invalid)
-      })
-      res.on('error', () => reject(invalid))
-      res.on('end', () => {
-        let token = body.trim()
-        if (token.startsWith('{') || token.startsWith('"')) {
-          try {
-            const value = JSON.parse(token)
-            token = typeof value === 'string' ? value : value?.token ?? value?.accessToken ?? value?.access_token
-          } catch { return reject(invalid) }
-        }
-        if (typeof token !== 'string' || !/^[!-~]+$/.test(token)) return reject(invalid)
-        resolve(token)
-      })
-    })
-    req.on('error', () => reject(invalid))
-  })
-}
 
 type Fields = Record<string, string | undefined>
 type TrackingResult = {
@@ -89,13 +50,17 @@ export function normalizeTracking(result: TrackingResult, awb: string) {
 
 export async function trackDtdc(account: dtdc_accounts, awb: string) {
   const host = account.production ? 'https://blktracksvc.dtdc.com' : 'https://dtdcstagingapi.dtdc.com'
-  const token = await authenticate(host, readCredentials(account))
+  const { trackingToken } = readCredentials(account)
+  if (!trackingToken) throw new TrackingError('Ask a super admin to add the DTDC tracking token for this pickup.')
   const prefix = account.production ? '' : '/dtdc-tracking-api'
   const response = await fetch(host + prefix + '/dtdc-api/rest/JSONCnTrk/getTrackDetails', {
     method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
-    headers: { 'Content-Type': 'application/json', 'x-access-token': token },
+    headers: { 'Content-Type': 'application/json', 'x-access-token': trackingToken },
     body: JSON.stringify({ trkType: 'cnno', strcnno: awb, addtnlDtl: 'Y' })
   })
+  if (response.status === 401 || response.status === 403) {
+    throw new TrackingError('DTDC rejected the tracking token. Ask a super admin to update it.')
+  }
   if (!response.ok) throw new TrackingError('DTDC tracking is temporarily unavailable.')
   return normalizeTracking(await response.json(), awb)
 }

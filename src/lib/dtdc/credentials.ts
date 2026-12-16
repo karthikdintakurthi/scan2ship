@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 
-export type Credentials = { apiKey: string; username: string; password: string }
+type Credentials = { apiKey: string; trackingToken: string }
 type Scope = { clientId: string; pickup: string; production: boolean }
 
 function key() {
@@ -21,10 +21,12 @@ export function sealCredentials(scope: Scope, credentials: Credentials) {
   return Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64')
 }
 
-export function readCredentials(account: Scope & { credentials: string }): Credentials {
+// Accounts saved before direct tokens still have a usable booking key.
+export function readCredentials(account: Scope & { credentials: string }): { apiKey: string; trackingToken?: string } {
   const data = Buffer.from(account.credentials, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', key(), data.subarray(0, 12))
   cipher.setAAD(context(account))
   cipher.setAuthTag(data.subarray(12, 28))
-  return JSON.parse(Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString())
+  const { apiKey, trackingToken } = JSON.parse(Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString())
+  return { apiKey, trackingToken }
 }

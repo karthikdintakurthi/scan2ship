@@ -6,7 +6,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { clearCourierServiceCache } from '@/lib/courier-service-config'
 import type { dtdc_accounts } from '@prisma/client'
 
-type Account = Omit<dtdc_accounts, 'credentials'>
+type Account = Omit<dtdc_accounts, 'credentials'> & { hasTrackingToken: boolean }
 type Client = {
   companyName: string
   phone: string | null
@@ -96,10 +96,11 @@ export default function DtdcSettings() {
   if (!allowed) return <p className="p-8">Super admin access required.</p>
 
   function field(name: string, label: string, value?: string | null, secret = false) {
+    const hasSavedValue = secret && (name === 'trackingToken' ? account?.hasTrackingToken : Boolean(account))
     return <label className="block">{label}
-      <input className={input} name={name} defaultValue={value || ''} required={!secret || !account}
+      <input className={input} name={name} defaultValue={value || ''} required={!hasSavedValue}
         type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
-        placeholder={secret && account ? 'Saved · leave blank to keep' : undefined} />
+        placeholder={hasSavedValue ? 'Saved · leave blank to keep' : undefined} />
     </label>
   }
 
@@ -138,12 +139,12 @@ export default function DtdcSettings() {
         <h2 className="text-lg font-semibold">Booking and tracking credentials</h2>
         <div className={grid}>
           {field('apiKey', 'Booking API key', '', true)}
-          {field('username', 'Tracking username', '', true)}
-          {field('password', 'Tracking password', '', true)}
+          {field('trackingToken', 'Tracking token', '', true)}
           {field('customerCode', 'Customer code', account?.customerCode)}
           {field('serviceType', 'Contracted service type ID', account?.serviceType)}
           {field('commodity', 'Commodity ID or name', account?.commodity)}
         </div>
+        <p className="font-normal text-gray-600">Paste the tracking token exactly as DTDC issued it, without a Bearer prefix.</p>
         <label className="block"><input type="checkbox" name="riskSurcharge" defaultChecked={account?.riskSurcharge} /> Apply risk surcharge</label>
       </fieldset>
       <fieldset className={panel} disabled={saving}>

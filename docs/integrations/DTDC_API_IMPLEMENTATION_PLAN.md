@@ -6,7 +6,7 @@ The Scan2Ship order form now supports DTDC API booking and on-demand tracking. T
 
 1. Apply the [database migration](../../prisma/migrations/20261216180000_dtdc_api/migration.sql), run `npx prisma generate` and restart the app. Use `npx prisma migrate deploy` on databases managed by Prisma Migrate. The partial unique index in the SQL migration enforces one active environment per pickup.
 2. Configure the existing server-only `ENCRYPTION_KEY` with a stable secret of at least 32 characters. Keep the same key across instances and restarts. Changing it requires re-encrypting credentials first.
-3. As super admin or master admin, open **Admin → DTDC API**. Choose the client, an existing pickup location and staging. Enter the booking key, customer code, contracted service type, commodity, risk setting, tracking username/password and sender details. Enable booking and save. Blank secret fields on subsequent saves preserve their values. Each pickup and environment has separate credentials.
+3. As super admin or master admin, open **Admin → DTDC API**. Choose the client, an existing pickup location and staging. Enter the booking key, customer code, contracted service type, commodity, risk setting, DTDC tracking token and sender details. Enable booking and save. Blank secret fields on subsequent saves preserve their values. Each pickup and environment has separate credentials.
 4. Reload **Create Order**, select **DTDC API** (`dtdc_api`) and the enabled pickup, and enter the single parcel’s dimensions in centimetres and weight in grams. Staging creates local orders and uses local order credits. Use a test client. Check the returned AWB in **View Orders** and click it to open or refresh tracking. The modal reads live status on demand without updating bulk list filters.
 5. After DTDC staging verification, configure and explicitly enable production for that pickup. This switches off new staging bookings there. Existing bookings still resolve their original environment. To pause, uncheck the active environment and save. Keep historical credentials available for tracking.
 
@@ -42,13 +42,13 @@ For these APIs, handle 400 as invalid input and 401 as an account problem. Check
 
 Guide 5, REST Tracking v4, pp. 2–3 describes **separate credentials and hosts**. Pages 4–6 define fields and pp. 7–15 show a full journey including a failed delivery followed by success.
 
-| Environment | HTTPS host | Authentication path | Tracking path |
-| --- | --- | --- | --- |
-| Staging | `dtdcstagingapi.dtdc.com` | `/dtdc-api/api/dtdc/authenticate` | `/dtdc-tracking-api/dtdc-api/rest/JSONCnTrk/getTrackDetails` (verify spacing in the PDF) |
-| Production | `blktracksvc.dtdc.com` | `/dtdc-api/api/dtdc/authenticate` | `/dtdc-api/rest/JSONCnTrk/getTrackDetails` |
+| Environment | HTTPS host | Tracking path |
+| --- | --- | --- |
+| Staging | `dtdcstagingapi.dtdc.com` | `/dtdc-tracking-api/dtdc-api/rest/JSONCnTrk/getTrackDetails` (verify spacing in the PDF) |
+| Production | `blktracksvc.dtdc.com` | `/dtdc-api/rest/JSONCnTrk/getTrackDetails` |
 
-1. GET authentication with URL-encoded `username` and `password` query parameters. Disable caching by HTTP intermediaries and redact the entire URL from logs, traces and errors. Accept a usable token only on 200. The guide calls 201 a validation failure. Confirm the token response shape and lifetime.
-2. POST JSON `{"trkType":"cnno","strcnno":"<awb>","addtnlDtl":"Y"}` with `x-access-token`. Scope cached tokens to tenant, environment and account. Refresh once on expiry. The guide also permits `reference` lookup. Verify which reference it indexes and how quickly it appears before using it for reconciliation.
+1. Save the token issued by DTDC under **Admin → DTDC API → Tracking token**. For older accounts, enter it once and leave the saved booking key blank. Saving replaces the old login credentials. No database migration is needed for this change.
+2. The server sends the token directly in `x-access-token` with a JSON POST body of `{"trkType":"cnno","strcnno":"<awb>","addtnlDtl":"Y"}`. If the token expires or DTDC revokes it, a super admin must save a replacement for the corresponding pickup and environment.
 3. Check `statusFlag`, `status`, `errorDetails` and `trackHeader.strShipmentNo`. Reject mismatches. Use `trackHeader.strStatus` for the current summary and `trackDetails[]` for history. Parse DDMMYYYY and HHMM explicitly, confirm the timezone and handle `sTrRemarks` versus `strRemarks`. Ignore OTPs and unnecessary recipient details.
 
 ## 2. Booking field map
