@@ -92,7 +92,6 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
     skip_tracking: false
   })
   const dtdcSubmission = useRef('')
-  const [dimensions, setDimensions] = useState({ Length: '', Width: '', Height: '' })
   const isDtdcApi = formData.courier_service === 'dtdc_api'
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   
@@ -999,12 +998,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         product_description: formData.product_description,
         product_details: formData.product_details,
         waybill: isDtdcApi ? '' : formData.tracking_number,
-        ...(isDtdcApi ? {
-          dtdcProduction: dtdcPickup?.production,
-          shipment_length: Number(dimensions.Length),
-          shipment_breadth: Number(dimensions.Width),
-          shipment_height: Number(dimensions.Height)
-        } : {}),
+        ...(isDtdcApi ? { dtdcProduction: dtdcPickup?.production } : {}),
         reference_number: formData.reference_number,
         skip_tracking: !isDtdcApi && formData.skip_tracking,
         creationPattern, // Add creation pattern to order data
@@ -1399,18 +1393,6 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
       {/* Order Creation Form */}
       {selectedPickupLocation && (
         <form onSubmit={handleSubmit} className="space-y-8">
-          {isDtdcApi && (
-            <fieldset className="grid grid-cols-3 gap-4 rounded-lg border p-4">
-              <legend className="px-2 font-medium">DTDC parcel dimensions (cm)</legend>
-              {(['Length', 'Width', 'Height'] as const).map(side => (
-                <label key={side} className="text-sm">{side}
-                  <input type="number" min="0.01" step="any" required value={dimensions[side]}
-                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2"
-                    onChange={e => setDimensions({ ...dimensions, [side]: e.target.value })} />
-                </label>
-              ))}
-            </fieldset>
-          )}
           {/* Address Detail Section */}
           <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
             <h3 className="text-lg font-medium text-blue-900 mb-4">📍 Address Detail</h3>

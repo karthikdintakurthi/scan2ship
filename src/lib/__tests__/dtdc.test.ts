@@ -30,6 +30,20 @@ describe('DTDC booking', () => {
     }
   })
 
+  it('uses Delhivery’s 10 cm defaults when the order form omits dimensions', () => {
+    const formOrder = { ...order, shipment_length: undefined, shipment_breadth: undefined, shipment_height: undefined }
+    expect(bookingPayload(account, formOrder, 'ref').consignments[0]).toMatchObject({
+      dimension_unit: 'CM', length: '10', width: '10', height: '10'
+    })
+  })
+
+  it('defaults only missing dimensions and preserves explicit API values', () => {
+    const partial = { ...order, shipment_length: null, shipment_breadth: 7.5 }
+    expect(bookingPayload(account, partial, 'ref').consignments[0]).toMatchObject({
+      length: '10', width: '7.5', height: '6'
+    })
+  })
+
   it('converts grams once, maps breadth and keeps parcel count separate from item count', () => {
     const [item] = bookingPayload(account, order, 'ref').consignments
     expect(item).toMatchObject({

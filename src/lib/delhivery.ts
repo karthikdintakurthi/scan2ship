@@ -1,3 +1,5 @@
+import { shipmentDimensionCm } from './shipment-dimensions'
+
 interface DelhiveryCreateOrderRequest {
   waybill?: string; // Can be empty/null when creating new order
   order: string; // Reference number
@@ -215,9 +217,9 @@ export class DelhiveryService {
         seller_phone: sanitizeText(orderData.reseller_mobile, 'seller_phone'),
         quantity: orderData.total_items?.toString() || '',
         waybill: orderData.tracking_id || '', // Empty for new orders
-        shipment_length: orderData.shipment_length?.toString() || '10',
-        shipment_width: orderData.shipment_breadth?.toString() || '10',
-        shipment_height: orderData.shipment_height?.toString() || '10',
+        shipment_length: shipmentDimensionCm(orderData.shipment_length),
+        shipment_width: shipmentDimensionCm(orderData.shipment_breadth),
+        shipment_height: shipmentDimensionCm(orderData.shipment_height),
         weight: orderData.weight?.toString() || '100', // Weight in grams
         shipping_mode: 'Surface', // Default to Surface
         address_type: '' // Match the curl example format

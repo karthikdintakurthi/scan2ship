@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Prisma, type dtdc_accounts } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { shipmentDimensionCm } from '@/lib/shipment-dimensions'
 import { readCredentials } from './credentials'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 
@@ -10,9 +11,17 @@ export class BookingError extends Error {
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+function parcelDimensions(order: Prisma.ordersUncheckedCreateInput) {
+  return {
+    shipment_length: Number(shipmentDimensionCm(order.shipment_length)),
+    shipment_breadth: Number(shipmentDimensionCm(order.shipment_breadth)),
+    shipment_height: Number(shipmentDimensionCm(order.shipment_height))
+  }
+}
+
 export function bookingPayload(account: dtdc_accounts, order: Prisma.ordersUncheckedCreateInput, reference: string) {
-  const dimensions = [order.shipment_length, order.shipment_breadth, order.shipment_height]
-  if ([...dimensions, order.package_value, order.weight].some(v => !v || !Number.isFinite(v) || v <= 0)) {
+  const { shipment_length: length, shipment_breadth: width, shipment_height: height } = parcelDimensions(order)
+  if ([length, width, height, order.package_value, order.weight].some(v => !v || !Number.isFinite(v) || v <= 0)) {
     throw new BookingError('DTDC requires positive length, width, height, weight and package value.')
   }
   if (!Number.isSafeInteger(order.total_items) || order.total_items < 1 ||
@@ -27,8 +36,8 @@ export function bookingPayload(account: dtdc_accounts, order: Prisma.ordersUnche
     customer_code: account.customerCode, service_type_id: account.serviceType,
     load_type: 'NON-DOCUMENT', consignment_type: 'Forward',
     description: order.product_description?.slice(0, 250) || account.commodity.slice(0, 250),
-    dimension_unit: 'CM', length: String(order.shipment_length), width: String(order.shipment_breadth),
-    height: String(order.shipment_height), weight_unit: 'KG', weight: String(order.weight / 1000),
+    dimension_unit: 'CM', length: String(length), width: String(width), height: String(height),
+    weight_unit: 'KG', weight: String(order.weight / 1000),
     declared_value: String(order.package_value), num_pieces: '1',
     origin_details: { name: account.senderName, phone: account.phone, address_line_1: account.address,
       city: account.city, state: account.state, pincode: account.pincode },
@@ -78,8 +87,7 @@ export async function createDtdcOrder(user: AuthenticatedUser, input: Prisma.ord
     name: input.name, mobile: input.mobile, phone: input.phone, address: input.address, city: input.city,
     state: input.state, pincode: input.pincode, country: input.country, pickup_location: pickup,
     package_value: input.package_value, weight: input.weight, total_items: input.total_items,
-    shipment_length: Number(input.shipment_length), shipment_breadth: Number(input.shipment_breadth),
-    shipment_height: Number(input.shipment_height), courier_service: 'dtdc_api', tracking_status: 'manifested',
+    ...parcelDimensions(input), courier_service: 'dtdc_api', tracking_status: 'manifested',
     is_cod: input.is_cod, cod_amount: input.is_cod ? input.cod_amount : null,
     reseller_name: input.reseller_name, reseller_mobile: input.reseller_mobile, seller_address: input.seller_address,
     product_description: input.product_description, product_details: input.product_details,
