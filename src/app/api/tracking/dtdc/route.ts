@@ -51,6 +51,6 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return NextResponse.json({
       error: error instanceof TrackingError ? error.message : 'Unable to retrieve tracking from DTDC. Please try again.'
-    }, { status: 502 })
+    }, { status: error instanceof TrackingError ? error.status : 502 })
   }
 }

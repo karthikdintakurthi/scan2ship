@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { clearCourierServiceCache } from '@/lib/courier-service-config'
 import type { dtdc_accounts } from '@prisma/client'
@@ -21,10 +21,14 @@ const input = 'mt-1 block w-full rounded-md border border-gray-300 bg-white px-3
 const grid = 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3'
 const panel = 'space-y-4 rounded-xl border border-gray-200 bg-white p-6 shadow-sm'
 
-async function api(suffix = '', body?: object) {
+function activeProduction(client: Client, pickup: string) {
+  return client.dtdc_accounts.some(a => a.pickup === pickup && a.enabled && a.production)
+}
+
+async function api(suffix = '', body?: object, method = body ? 'PUT' : 'GET') {
   const response = await fetch('/api/admin/dtdc' + suffix, {
     headers: { Authorization: 'Bearer ' + localStorage.getItem('authToken'), 'Content-Type': 'application/json' },
-    method: body ? 'PUT' : 'GET', body: JSON.stringify(body), cache: 'no-store'
+    method, body: JSON.stringify(body), cache: 'no-store'
   })
   const data = await response.json()
   if (!response.ok) throw new Error(data.error || 'Could not load DTDC settings.')
@@ -41,10 +45,11 @@ export default function DtdcSettings() {
   const [production, setProduction] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState('')
   const [revision, setRevision] = useState(0)
   const account = client?.dtdc_accounts.find(a => a.pickup === pickup && a.production === production)
   const active = client?.dtdc_accounts.find(a => a.pickup === pickup && a.enabled)
+  const environment = production ? 'Production' : 'Staging'
 
   useEffect(() => {
     if (!allowed) return
@@ -63,28 +68,44 @@ export default function DtdcSettings() {
     api('?clientId=' + encodeURIComponent(clientId)).then((data: Client) => {
       if (cancelled) return
       setClient(data)
-      setPickup(data.pickup_locations[0]?.value || '')
+      const first = data.pickup_locations[0]?.value || ''
+      setPickup(first)
+      setProduction(activeProduction(data, first))
     }).catch(e => { if (!cancelled) setError(e.message) })
     return () => { cancelled = true }
   }, [clientId, allowed])
 
   function resetMessage() {
-    setSaved(false)
+    setSaved('')
     setError('')
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
+  async function save(element: HTMLFormElement, tokenOnly = false) {
+    const form = new FormData(element)
     resetMessage()
     setSaving(true)
     try {
-      await api('', { ...Object.fromEntries(form), clientId, pickup, production,
-        enabled: form.has('enabled'), riskSurcharge: form.has('riskSurcharge') })
-      clearCourierServiceCache()
-      setClient(await api('?clientId=' + encodeURIComponent(clientId)))
-      setRevision(n => n + 1)
-      setSaved(true)
+      if (tokenOnly) {
+        await api('', { clientId, pickup, production, trackingToken: form.get('trackingToken') }, 'PATCH')
+      } else {
+        await api('', { ...Object.fromEntries(form), clientId, pickup, production,
+          enabled: form.has('enabled'), riskSurcharge: form.has('riskSurcharge') })
+        clearCourierServiceCache()
+      }
+      const refreshed: Client = await api('?clientId=' + encodeURIComponent(clientId))
+      setClient(refreshed)
+      const updated = refreshed.dtdc_accounts.find(a => a.pickup === pickup && a.production === production)
+      if (!updated?.hasTrackingToken) {
+        throw new Error(`Could not confirm a saved tracking token for ${environment}. Please save it again.`)
+      }
+      if (tokenOnly) {
+        const input = element.elements.namedItem('trackingToken') as HTMLInputElement
+        input.value = ''
+        setSaved(`${environment} tracking token saved. Other settings are unchanged.`)
+      } else {
+        setRevision(n => n + 1)
+        setSaved(`${environment} settings saved. Tracking token confirmed for this pickup.`)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save DTDC settings.')
     } finally {
@@ -119,7 +140,11 @@ export default function DtdcSettings() {
         </label>
         <label>Pickup location
           <select className={input} disabled={!client} value={pickup}
-            onChange={e => { resetMessage(); setPickup(e.target.value); setProduction(false) }}>
+            onChange={e => {
+              resetMessage()
+              setPickup(e.target.value)
+              setProduction(Boolean(client && activeProduction(client, e.target.value)))
+            }}>
             {client?.pickup_locations.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
         </label>
@@ -132,11 +157,15 @@ export default function DtdcSettings() {
       </div>
       {client && !pickup && <p>Add a pickup location in the client settings first.</p>}
       {pickup && <p>Current booking mode · {active ? active.production ? 'Production' : 'Staging' : 'Disabled'}</p>}
+      {active && <p className={active.hasTrackingToken ? 'text-green-700' : 'text-amber-800'}>
+        {active.production ? 'Production' : 'Staging'} tracking token {active.hasTrackingToken ? 'saved' : 'missing'} for this pickup.
+        {active.production !== production && ' You are editing a different environment. Changes here will not update the active token.'}
+      </p>}
     </fieldset>
     {client && pickup && <form key={JSON.stringify([clientId, pickup, production, revision])} onChange={resetMessage}
-      onSubmit={save} className="space-y-5">
+      onSubmit={event => { event.preventDefault(); void save(event.currentTarget) }} className="space-y-5">
       <fieldset className={panel} disabled={saving}>
-        <h2 className="text-lg font-semibold">Booking and tracking credentials</h2>
+        <h2 className="text-lg font-semibold">{environment} booking and tracking credentials</h2>
         <div className={grid}>
           {field('apiKey', 'Booking API key', '', true)}
           {field('trackingToken', 'Tracking token', '', true)}
@@ -163,12 +192,19 @@ export default function DtdcSettings() {
           {' '}Enable DTDC API for this pickup in {production ? 'production (real bookings)' : 'staging (test bookings)'}
         </label>
         <p className="font-normal text-gray-600">Enabling one environment switches off the other for new bookings. Existing orders keep their original tracking account.</p>
-        <button disabled={saving} className="rounded-md bg-blue-700 px-5 py-2 text-white disabled:opacity-50">
-          {saving ? 'Saving…' : 'Save DTDC settings'}
-        </button>
+        <div className="flex flex-wrap gap-3">
+          <button disabled={saving} className="rounded-md bg-blue-700 px-5 py-2 text-white disabled:opacity-50">
+            {saving ? 'Saving…' : `Save ${environment} settings`}
+          </button>
+          {account && <button disabled={saving} type="button"
+            onClick={event => { if (event.currentTarget.form) void save(event.currentTarget.form, true) }}
+            className="rounded-md border border-blue-700 px-5 py-2 text-blue-700 disabled:opacity-50">
+            Save {environment} tracking token only
+          </button>}
+        </div>
       </div>
     </form>}
-    {saved && <p role="status" className="text-green-700">DTDC settings saved.</p>}
+    {saved && <p role="status" className="text-green-700">{saved}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </main>
 }

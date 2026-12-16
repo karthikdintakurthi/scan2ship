@@ -1,8 +1,9 @@
 import type { NextRequest } from 'next/server'
 import { GET } from '@/app/api/tracking/dtdc/route'
+import { PATCH, GET as getSettings } from '@/app/api/admin/dtdc/route'
 import { prisma } from '@/lib/prisma'
-import { authorizeUser } from '@/lib/auth-middleware'
-import { sealCredentials } from '@/lib/dtdc/credentials'
+import { authorizeUser, authorizeSuperAdmin } from '@/lib/auth-middleware'
+import { readCredentials, sealCredentials } from '@/lib/dtdc/credentials'
 
 jest.mock('next/server', () => ({
   NextResponse: class {
@@ -13,12 +14,13 @@ jest.mock('next/server', () => ({
 }))
 jest.mock('@/lib/security-middleware', () => ({ applySecurityMiddleware: async () => null }))
 jest.mock('@/lib/auth-middleware', () => ({
-  authorizeUser: jest.fn(), UserRole: { CHILD_USER: 'child_user' }, PermissionLevel: { READ: 'read' }
+  authorizeSuperAdmin: jest.fn(), authorizeUser: jest.fn(), UserRole: { CHILD_USER: 'child_user' }, PermissionLevel: { READ: 'read' }
 }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
   orders: { findUnique: jest.fn() },
   dtdc_bookings: { findUnique: jest.fn() },
-  dtdc_accounts: { findFirst: jest.fn() },
+  clients: { findUnique: jest.fn() },
+  dtdc_accounts: { findFirst: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
   user_sub_groups: { findFirst: jest.fn() }
 } }))
 
@@ -38,6 +40,7 @@ function account(production: boolean) {
 beforeEach(() => {
   jest.resetAllMocks()
   ;(authorizeUser as jest.Mock).mockResolvedValue({ user })
+  ;(authorizeSuperAdmin as jest.Mock).mockResolvedValue({ user: { ...user, role: 'super_admin' } })
   db.orders.findUnique.mockResolvedValue(order)
   db.dtdc_bookings.findUnique.mockResolvedValue(null)
   db.dtdc_accounts.findFirst.mockResolvedValue(account(true))
@@ -47,6 +50,65 @@ beforeEach(() => {
       trackHeader: { strShipmentNo: 'ABC123', strStatus: 'Delivered' }
     })
   } as Response)
+})
+
+describe('updating tracking on an existing pickup', () => {
+  const scope = { clientId: 'merchant', pickup: 'shop', production: true }
+  const patch = (trackingToken: string) => PATCH({
+    json: async () => ({ ...scope, trackingToken, enabled: false, apiKey: 'ignore' })
+  } as NextRequest)
+
+  it('repairs a legacy live account and immediately tracks without switching to staging', async () => {
+    const legacy = { apiKey: 'existing-key', username: 'legacy-id', password: 'legacy-password' }
+    const live = { ...account(true), id: 'live', credentials: sealCredentials(scope, legacy as unknown as Parameters<typeof sealCredentials>[1]) }
+    const staging = account(false)
+    db.dtdc_accounts.findFirst.mockResolvedValue(live)
+    db.dtdc_accounts.findUnique.mockResolvedValue(live)
+    const missing = await GET(request)
+    expect(missing.status).toBe(422)
+    expect((await missing.json()).error).toMatch(/shop.*Production/)
+    expect(fetch).not.toHaveBeenCalled()
+
+    db.dtdc_accounts.updateMany.mockResolvedValue({ count: 1 })
+    const response = await patch(' issued-live-token ')
+    expect(response.status).toBe(200)
+    expect(db.dtdc_accounts.findUnique).toHaveBeenCalledWith({ where: { clientId_pickup_production: scope } })
+    const [write] = db.dtdc_accounts.updateMany.mock.calls[0]
+    expect(write.where).toEqual({ id: 'live', credentials: live.credentials })
+    expect(Object.keys(write.data)).toEqual(['credentials'])
+    const updated = { ...live, ...write.data }
+    expect(readCredentials(updated)).toEqual({ apiKey: 'existing-key', trackingToken: 'issued-live-token' })
+    db.clients.findUnique.mockResolvedValue({ dtdc_accounts: [staging, updated] })
+    const settings = await getSettings({ nextUrl: new URL('https://example.org/?clientId=merchant') } as NextRequest)
+    const data = await settings.json()
+    expect(data.dtdc_accounts[1]).toMatchObject({ production: true, hasTrackingToken: true })
+    expect(data.dtdc_accounts[1]).not.toHaveProperty('credentials')
+    expect(JSON.stringify(data)).not.toContain('issued-live-token')
+    db.dtdc_accounts.findFirst.mockResolvedValue(updated)
+    expect((await GET(request)).status).toBe(200)
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('blktracksvc.dtdc.com/'),
+      expect.objectContaining({ headers: expect.objectContaining({ 'x-access-token': 'issued-live-token' }) }))
+  })
+
+  it('requires super admin access before reading the account', async () => {
+    ;(authorizeSuperAdmin as jest.Mock).mockResolvedValue({ response: { status: 403 } })
+    expect((await patch('token')).status).toBe(403)
+    expect(db.dtdc_accounts.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('rejects empty, malformed and missing-account updates without writing', async () => {
+    expect((await patch(' ')).status).toBe(400)
+    expect((await patch('Bearer token')).status).toBe(400)
+    db.dtdc_accounts.findUnique.mockResolvedValue(null)
+    expect((await patch('token')).status).toBe(404)
+    expect(db.dtdc_accounts.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('reports a conflict if credentials changed during the repair', async () => {
+    db.dtdc_accounts.findUnique.mockResolvedValue({ ...account(true), id: 'live' })
+    db.dtdc_accounts.updateMany.mockResolvedValue({ count: 0 })
+    expect((await patch('new-token')).status).toBe(409)
+  })
 })
 
 it.each(['dtdc', 'DTDC_COD', 'dtdc_plus', ' DTDC Express ', 'dtdc_custom', 'dtdc_api'])(

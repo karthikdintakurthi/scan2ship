@@ -1,7 +1,9 @@
 import type { dtdc_accounts } from '@prisma/client'
 import { readCredentials } from './credentials'
 
-export class TrackingError extends Error {}
+export class TrackingError extends Error {
+  constructor(message: string, readonly status = 502) { super(message) }
+}
 
 type Fields = Record<string, string | undefined>
 type TrackingResult = {
@@ -51,7 +53,12 @@ export function normalizeTracking(result: TrackingResult, awb: string) {
 export async function trackDtdc(account: dtdc_accounts, awb: string) {
   const host = account.production ? 'https://blktracksvc.dtdc.com' : 'https://dtdcstagingapi.dtdc.com'
   const { trackingToken } = readCredentials(account)
-  if (!trackingToken) throw new TrackingError('Ask a super admin to add the DTDC tracking token for this pickup.')
+  if (!trackingToken) {
+    const environment = account.production ? 'Production' : 'Staging'
+    throw new TrackingError(
+      `Ask a super admin to add the DTDC tracking token for pickup “${account.pickup}” in Admin → DTDC API → ${environment}.`, 422
+    )
+  }
   const prefix = account.production ? '' : '/dtdc-tracking-api'
   const response = await fetch(host + prefix + '/dtdc-api/rest/JSONCnTrk/getTrackDetails', {
     method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),

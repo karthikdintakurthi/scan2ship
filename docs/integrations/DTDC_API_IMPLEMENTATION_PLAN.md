@@ -49,7 +49,7 @@ Guide 5, REST Tracking v4, pp. 2–3 describes **separate credentials and hosts*
 | Staging | `dtdcstagingapi.dtdc.com` | `/dtdc-tracking-api/dtdc-api/rest/JSONCnTrk/getTrackDetails` (verify spacing in the PDF) |
 | Production | `blktracksvc.dtdc.com` | `/dtdc-api/rest/JSONCnTrk/getTrackDetails` |
 
-1. Save the token issued by DTDC under **Admin → DTDC API → Tracking token**. For older accounts, enter it once and leave the saved booking key blank. Saving replaces the old login credentials. No database migration is needed for this change.
+1. In **Admin → DTDC API**, select the client and pickup. The form opens the active environment, or Staging for a new pickup. For an existing account, confirm the environment shown in View Orders, paste the DTDC token into **Tracking token**, then choose **Save Production tracking token only** or the corresponding Staging button. This replaces legacy login credentials while keeping the booking key and booking settings. The saved indicator confirms storage. Click the tracking number in View Orders to check that DTDC accepts the token. No database migration is needed.
 2. The server sends the token directly in `x-access-token` with a JSON POST body of `{"trkType":"cnno","strcnno":"<awb>","addtnlDtl":"Y"}`. If the token expires or DTDC revokes it, a super admin must save a replacement for the corresponding pickup and environment.
 3. Check `statusFlag`, `status`, `errorDetails` and `trackHeader.strShipmentNo`. Reject mismatches. Use `trackHeader.strStatus` for the current summary and `trackDetails[]` for history. Parse DDMMYYYY and HHMM explicitly, confirm the timezone and handle `sTrRemarks` versus `strRemarks`. Ignore OTPs and unnecessary recipient details.
 

@@ -7,6 +7,12 @@ function error(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status })
 }
 
+function validateToken(token: string) {
+  if (!/^[!-~]{1,16384}$/.test(token)) {
+    return error('Enter the tracking token supplied by DTDC without a Bearer prefix or spaces.')
+  }
+}
+
 export async function GET(request: NextRequest) {
   const auth = await authorizeSuperAdmin(request)
   if (auth.response) return auth.response
@@ -28,14 +34,39 @@ export async function GET(request: NextRequest) {
   if (!client) return error('Client not found', 404)
   const { dtdc_accounts, ...details } = client
   try {
-    const accounts = dtdc_accounts.map(account => {
-      const { trackingToken } = readCredentials(account)
-      const { credentials: _credentials, ...settings } = account
+    const accounts = dtdc_accounts.map(({ credentials, ...settings }) => {
+      const { trackingToken } = readCredentials({ ...settings, credentials })
       return { ...settings, hasTrackingToken: Boolean(trackingToken) }
     })
     return NextResponse.json({ ...details, dtdc_accounts: accounts }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch {
     return error('Unable to read DTDC settings. Check the server encryption key.', 500)
+  }
+}
+
+// Repair an existing account without changing booking settings or switching environments.
+export async function PATCH(request: NextRequest) {
+  const auth = await authorizeSuperAdmin(request)
+  if (auth.response) return auth.response
+  const body = await request.json().catch(() => null)
+  if (!body || typeof body.clientId !== 'string' || typeof body.pickup !== 'string' ||
+    typeof body.production !== 'boolean') return error('Invalid account settings.')
+  const trackingToken = typeof body.trackingToken === 'string' ? body.trackingToken.trim() : ''
+  const invalid = validateToken(trackingToken)
+  if (invalid) return invalid
+  const scope = { clientId: body.clientId, pickup: body.pickup, production: body.production }
+  try {
+    const account = await prisma.dtdc_accounts.findUnique({ where: { clientId_pickup_production: scope } })
+    if (!account) return error('DTDC account not found for this pickup and environment.', 404)
+    const { apiKey } = readCredentials(account)
+    const updated = await prisma.dtdc_accounts.updateMany({
+      where: { id: account.id, credentials: account.credentials },
+      data: { credentials: sealCredentials(scope, { apiKey, trackingToken }) }
+    })
+    if (!updated.count) return error('DTDC credentials changed. Reload the settings and try again.', 409)
+    return NextResponse.json({ success: true })
+  } catch {
+    return error('Unable to update the DTDC tracking token. Check the server encryption key.', 500)
   }
 }
 
@@ -72,9 +103,8 @@ export async function PUT(request: NextRequest) {
       trackingToken: field('trackingToken') || previous?.trackingToken || ''
     }
     if (!/^[!-~]{1,2048}$/.test(secrets.apiKey)) return error('Provide a valid DTDC booking API key.')
-    if (!/^[!-~]{1,16384}$/.test(secrets.trackingToken)) {
-      return error('Enter the tracking token supplied by DTDC without a Bearer prefix or spaces.')
-    }
+    const invalid = validateToken(secrets.trackingToken)
+    if (invalid) return invalid
     const data = { ...fields, enabled: body.enabled, riskSurcharge: body.riskSurcharge,
       credentials: sealCredentials(scope, secrets) }
     await prisma.$transaction(async tx => {
