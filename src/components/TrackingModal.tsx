@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { isDtdcCourier } from '@/lib/dtdc/courier'
 import { X, Package, MapPin, Clock, CheckCircle, AlertCircle, Truck } from 'lucide-react'
 
 interface TrackingEvent {
@@ -31,11 +32,11 @@ interface TrackingModalProps {
   onClose: () => void
   waybillNumber: string
   courierService: string
-  orderId?: number
+  orderId: number
 }
 
 export default function TrackingModal({ isOpen, onClose, waybillNumber, courierService, orderId }: TrackingModalProps) {
-  const isDtdc = courierService.toLowerCase() === 'dtdc_api'
+  const isDtdc = isDtdcCourier(courierService)
   const supported = isDtdc || courierService.toLowerCase() === 'delhivery'
   const [trackingData, setTrackingData] = useState<TrackingData | null>(null)
   const [loading, setLoading] = useState(false)
@@ -251,7 +252,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
               <AlertCircle className="w-12 h-12 text-gray-400 mx-auto mb-4" />
               <h3 className="text-lg font-medium text-gray-900 mb-2">Tracking Not Available</h3>
               <p className="text-gray-600">
-                In-app tracking is available for Delhivery and DTDC API shipments.
+                In-app tracking is available for Delhivery and DTDC shipments.
               </p>
             </div>
           )}

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { isDtdcCourier } from '@/lib/dtdc/courier'
 
 interface Order {
   id: number
@@ -362,7 +363,7 @@ export default function TrackingPage() {
                               <div className="flex items-center gap-2 text-sm text-gray-600">
                                 <span className="text-lg">🔗</span>
                                 <span className="font-medium">Track:</span>
-                                {order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'dtdc' && (
+                                {isDtdcCourier(order.courier_service) && (
                                   <a
                                     href="https://www.dtdc.in/trace.asp"
                                     target="_blank"
@@ -405,7 +406,7 @@ export default function TrackingPage() {
                                 <span>📦</span>
                                 Track on Delhivery
                               </a>
-                            ) : (order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'dtdc') ? (
+                            ) : isDtdcCourier(order.courier_service) ? (
                               <a
                                 href="https://www.dtdc.in/trace.asp"
                                 target="_blank"
