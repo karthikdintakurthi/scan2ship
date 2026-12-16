@@ -1,4 +1,5 @@
 export interface CourierService {
+  dtdcPickups?: Array<{ pickup: string; production: boolean }>
   value: string
   label: string
   description?: string

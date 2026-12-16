@@ -1379,6 +1379,7 @@ export default function OrderList() {
     const courierMap: { [key: string]: string } = {
       'delhivery': 'Delhivery',
       'dtdc': 'DTDC',
+      'dtdc_api': 'DTDC API',
       'india_post': 'India Post',
       'manual': 'Manual'
     }
@@ -2511,11 +2512,13 @@ export default function OrderList() {
                         <div>
                           <label className="font-medium">Courier:</label>
                           <select
+                            disabled={selectedOrder.courier_service === 'dtdc_api'}
                             value={editFormData.courier_service || ''}
                             onChange={(e) => handleEditInputChange('courier_service', e.target.value)}
                             className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                           >
                             <option value="delhivery">Delhivery</option>
+                            {selectedOrder.courier_service === 'dtdc_api' && <option value="dtdc_api">DTDC API</option>}
                             <option value="dtdc">DTDC</option>
                             <option value="india_post">India Post</option>
                             <option value="blue_dart">Blue Dart</option>
@@ -2526,6 +2529,7 @@ export default function OrderList() {
                           <label className="font-medium">Pickup Location:</label>
                           <input
                             type="text"
+                            disabled={selectedOrder.courier_service === 'dtdc_api'}
                             value={editFormData.pickup_location || ''}
                             onChange={(e) => handleEditInputChange('pickup_location', e.target.value)}
                             className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -2595,6 +2599,7 @@ export default function OrderList() {
                           <label className="font-medium">Tracking ID:</label>
                           <input
                             type="text"
+                            disabled={selectedOrder.courier_service === 'dtdc_api'}
                             value={editFormData.tracking_id || ''}
                             onChange={(e) => handleEditInputChange('tracking_id', e.target.value)}
                             className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -2867,6 +2872,11 @@ export default function OrderList() {
                 <p className="text-sm text-gray-500 mb-6">
                   This action cannot be undone. This will permanently delete the selected order{selectedOrders.size !== 1 ? 's' : ''} and all associated data.
                 </p>
+                {orders.some(o => selectedOrders.has(o.id) && o.courier_service === 'dtdc_api') && (
+                  <p className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+                    Deleting here leaves the DTDC booking active. Cancel it directly with DTDC first.
+                  </p>
+                )}
                 <div className="flex space-x-3">
                   <button
                     onClick={() => setShowDeleteModal(false)}
@@ -2912,6 +2922,7 @@ export default function OrderList() {
               ? (selectedTrackingOrder.delhivery_waybill_number || selectedTrackingOrder.tracking_id || '')
               : (selectedTrackingOrder.tracking_id || '')
           }
+          orderId={selectedTrackingOrder.id}
           courierService={selectedTrackingOrder.courier_service}
         />
       )}

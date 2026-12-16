@@ -56,6 +56,9 @@ export async function POST(
       }, { status: 404 });
     }
 
+    if (order.courier_service.toLowerCase() === 'dtdc_api') {
+      return NextResponse.json({ success: false, message: 'DTDC API shipments cannot be fulfilled via Delhivery.' }, { status: 409 });
+    }
     // Check if order is already fulfilled
     if (order.tracking_id && order.delhivery_api_status === 'success') {
       return NextResponse.json({

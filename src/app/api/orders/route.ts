@@ -1,3 +1,4 @@
+import { BookingError, createDtdcOrder } from '@/lib/dtdc/booking';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { DelhiveryService } from '@/lib/delhivery';
@@ -45,6 +46,14 @@ export async function POST(request: NextRequest) {
 
     const { client, user } = auth;
     const orderData = await request.json();
+    const isDtdcApi = typeof orderData.courier_service === 'string' && orderData.courier_service.trim().toLowerCase() === 'dtdc_api';
+    if (isDtdcApi) {
+      orderData.courier_service = 'dtdc_api';
+      orderData.is_cod ??= false;
+      if (orderData.skip_tracking || orderData.waybill || orderData.tracking_id) {
+        return NextResponse.json({ error: 'DTDC API always books and assigns its own AWB.' }, { status: 400 });
+      }
+    }
     try {
       orderData.product_details = normalizeProductDetails(orderData.product_details) ?? null;
     } catch (error) {
@@ -53,11 +62,9 @@ export async function POST(request: NextRequest) {
 
     console.log('📦 [API_ORDERS_POST] Creating order for client ID:', client.id);
 
-    // Check if client has sufficient credits for order creation
+    // DTDC checks and reserves credits atomically after looking up replayed submissions.
     const orderCreditCost = CreditService.getCreditCost('ORDER');
-    const hasSufficientCredits = await CreditService.hasSufficientCredits(client.id, orderCreditCost);
-    
-    if (!hasSufficientCredits) {
+    if (!isDtdcApi && !await CreditService.hasSufficientCredits(client.id, orderCreditCost)) {
       return NextResponse.json({ 
         error: 'Insufficient credits',
         details: `Order creation requires ${orderCreditCost} credits. Please contact your administrator to add more credits.`
@@ -268,9 +275,15 @@ export async function POST(request: NextRequest) {
       tracking_status: processedOrderData.tracking_id ? null : 'pending'
     };
     
-    const order = await prisma.orders.create({
-      data: orderDataToCreate
-    });
+    const dtdc = isDtdcApi
+      ? await createDtdcOrder(user, orderDataToCreate, request.headers.get('Idempotency-Key'), orderCreditCost, orderData.dtdcProduction)
+      : null;
+    const order = dtdc?.order ?? await prisma.orders.create({ data: orderDataToCreate });
+    if (dtdc?.replay) {
+      return NextResponse.json({ success: true, replay: true, order: {
+        id: order.id, orderNumber: 'ORDER-' + order.id, referenceNumber: order.reference_number, trackingId: order.tracking_id
+      } });
+    }
 
     console.log('✅ [API_ORDERS_POST] Order created successfully:', order.id);
 
@@ -291,14 +304,13 @@ export async function POST(request: NextRequest) {
       console.log('✅ [API_ORDERS_POST] Delhivery data updated in order');
     }
 
-    // Deduct credits for order creation
-    try {
-      await CreditService.deductOrderCredits(client.id, user.id, order.id);
-      console.log('💳 [API_ORDERS_POST] Credits deducted for order creation:', orderCreditCost);
-    } catch (creditError) {
-      console.error('❌ [API_ORDERS_POST] Failed to deduct credits:', creditError);
-      // Note: We don't fail the order creation if credit deduction fails
-      // The order is already created, but we log the error
+    // DTDC saves the order and debit atomically.
+    if (!dtdc) {
+      try {
+        await CreditService.deductOrderCredits(client.id, user.id, order.id);
+      } catch (creditError) {
+        console.error('❌ [API_ORDERS_POST] Failed to deduct credits:', creditError);
+      }
     }
 
     // Track order creation analytics
@@ -410,6 +422,9 @@ export async function POST(request: NextRequest) {
     });
 
   } catch (error) {
+    if (error instanceof BookingError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
     console.error('❌ [API_ORDERS_POST] Error creating order:', error);
     return NextResponse.json(
       { error: 'Failed to create order' },

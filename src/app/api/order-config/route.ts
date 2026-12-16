@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
 
     // Get order configuration for the current client
     console.log('🔍 [API_ORDER_CONFIG_GET] Querying database for order config...');
-    const orderConfig = await safeDatabaseQuery(
+    let orderConfig = await safeDatabaseQuery(
       () => prisma.client_order_configs.findUnique({
         where: { clientId: user.clientId }
       }),

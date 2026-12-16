@@ -153,6 +153,7 @@ model client_order_configs {
 }
 
 model clients {
+  dtdc_accounts          dtdc_accounts[]
   id                    String                 @id
   name                  String
   companyName           String
@@ -587,4 +588,43 @@ model cross_app_mappings {
 
   @@index([catalogClientId])
   @@index([isActive])
+}
+
+// Pickup values survive the admin UI's delete-and-recreate of pickup rows.
+model dtdc_accounts {
+  id            String          @id @default(cuid())
+  clientId      String
+  pickup        String
+  production    Boolean         @default(false)
+  enabled       Boolean         @default(false)
+  customerCode  String
+  serviceType   String
+  commodity     String
+  riskSurcharge Boolean
+  senderName    String
+  phone         String
+  address       String
+  city          String
+  state         String
+  pincode       String
+  credentials   String          @db.Text
+  client        clients         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  bookings      dtdc_bookings[]
+
+  @@unique([clientId, pickup, production])
+}
+
+// Claim a submission before sending it. A row without an AWB needs reconciliation.
+model dtdc_bookings {
+  id              String        @id @default(cuid())
+  accountId       String
+  account         dtdc_accounts @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  requestKey      String        @unique
+  fingerprint     String
+  reservedCredits Int           @default(0)
+  awb             String?
+  orderId         Int?          @unique
+  createdAt       DateTime      @default(now())
+
+  @@unique([accountId, awb])
 }

@@ -15,6 +15,7 @@ export interface OrderFormConfig {
   
   // Courier service options - now dynamically loaded from database
   courierServices: Array<{
+    dtdcPickups?: Array<{ pickup: string; production: boolean }>
     value: string
     label: string
   }>
@@ -160,7 +161,8 @@ export async function getOrderFormConfig(): Promise<OrderFormConfig> {
       ...orderFormConfig,
       courierServices: courierServices.map(service => ({
         value: service.value,
-        label: service.label
+        label: service.label,
+        dtdcPickups: service.dtdcPickups
       })),
       pickupLocations: pickupValues.map((value, index) => ({
         value,

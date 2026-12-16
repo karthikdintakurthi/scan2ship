@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react'
 import CustomerOrderHistoryModal, { CustomerHistoryOrder } from '@/components/CustomerOrderHistoryModal'
-import { getOrderFormConfig } from '@/lib/order-form-config'
+import { getOrderFormConfig, type OrderFormConfig } from '@/lib/order-form-config'
 import { usePickupLocation } from '@/hooks/usePickupLocation'
 import { useAuth } from '@/contexts/AuthContext'
 import { getPickupLocationConfig } from '@/lib/pickup-location-config'
@@ -50,7 +50,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
   const [success, setSuccess] = useState('')
   
   // Dynamic configuration state
-  const [orderConfig, setOrderConfig] = useState<any>(null)
+  const [orderConfig, setOrderConfig] = useState<OrderFormConfig | null>(null)
   const [clientOrderConfig, setClientOrderConfig] = useState<any>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
 
@@ -91,6 +91,9 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
     product_details: '',
     skip_tracking: false
   })
+  const dtdcSubmission = useRef('')
+  const [dimensions, setDimensions] = useState({ Length: '', Width: '', Height: '' })
+  const isDtdcApi = formData.courier_service === 'dtdc_api'
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   
   // Address processing state
@@ -126,12 +129,6 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         const savedCourierService = localStorage.getItem('scan2ship_courier_service');
         console.log('🔍 [ORDER_FORM] Saved courier service from localStorage:', savedCourierService);
         
-        // Clear invalid cached courier service (delhivery is no longer valid)
-        if (savedCourierService === 'delhivery') {
-          console.log('🧹 [ORDER_FORM] Clearing invalid cached courier service: delhivery');
-          localStorage.removeItem('scan2ship_courier_service');
-        }
-        
         if (clientConfig) {
           // Log the initial package value for debugging
           console.log('🔍 [INITIAL_CONFIG] Client config defaultPackageValue:', clientConfig.defaultPackageValue);
@@ -141,7 +138,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
           setFormData(prev => ({
             ...prev,
             // Priority: Valid saved selection > User selection > Default from config
-            courier_service: (savedCourierService && savedCourierService !== 'delhivery') || prev.courier_service || (formConfig.courierServices.length > 0 ? formConfig.courierServices[0].value : ''),
+            courier_service: formConfig.courierServices.find(s => s.value === savedCourierService)?.value || prev.courier_service || (formConfig.courierServices.length > 0 ? formConfig.courierServices[0].value : ''),
             package_value: clientConfig.defaultPackageValue.toString(),
             weight: clientConfig.defaultWeight.toString(),
             total_items: clientConfig.defaultTotalItems.toString(),
@@ -352,6 +349,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
     setFormData(prev => ({
       ...prev,
       courier_service: courierService,
+      skip_tracking: courierServiceChanged ? false : prev.skip_tracking,
       // Only clear tracking number if courier service actually changed
       tracking_number: courierServiceChanged ? '' : prev.tracking_number,
       // Auto-populate default values if they're empty or if user wants to update
@@ -836,8 +834,8 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     
-    if (!selectedPickupLocation) {
-      setError('Please select a pickup location first')
+    if (!selectedPickupLocation || (isDtdcApi && !dtdcPickup)) {
+      setError('Please select an available pickup location first')
       return
     }
 
@@ -1000,9 +998,15 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         reseller_mobile: resellerMobile,
         product_description: formData.product_description,
         product_details: formData.product_details,
-        waybill: formData.tracking_number,
+        waybill: isDtdcApi ? '' : formData.tracking_number,
+        ...(isDtdcApi ? {
+          dtdcProduction: dtdcPickup?.production,
+          shipment_length: Number(dimensions.Length),
+          shipment_breadth: Number(dimensions.Width),
+          shipment_height: Number(dimensions.Height)
+        } : {}),
         reference_number: formData.reference_number,
-        skip_tracking: formData.skip_tracking,
+        skip_tracking: !isDtdcApi && formData.skip_tracking,
         creationPattern, // Add creation pattern to order data
         // Include product details if any products were selected
         products: selectedProducts.length > 0 ? selectedProducts.map(item => {
@@ -1036,9 +1040,11 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         throw new Error('Authentication token not found. Please log in again.');
       }
 
+      if (isDtdcApi && !dtdcSubmission.current) dtdcSubmission.current = crypto.randomUUID()
       const response = await fetch('/api/orders', {
         method: 'POST',
         headers: {
+          ...(isDtdcApi ? { 'Idempotency-Key': dtdcSubmission.current } : {}),
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
@@ -1060,10 +1066,13 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
       
       if (result.success) {
         setCurrentStep('completed')
-        setSuccess(`Order created successfully! Order Number: ${result.order.referenceNumber}`)
+        dtdcSubmission.current = ''
+        setSuccess(isDtdcApi
+          ? `DTDC booked · AWB ${result.order.trackingId} · Order ${result.order.referenceNumber}`
+          : `Order created successfully! Order Number: ${result.order.referenceNumber}`)
         
-        // Update inventory in catalog-app if products were selected
-        if (selectedProducts.length > 0) {
+        // A replay may already have updated inventory on the first successful submission.
+        if (selectedProducts.length > 0 && !result.replay) {
           try {
             console.log('🔄 [ORDER_FORM] Updating inventory in catalog-app...');
             const inventoryItems = selectedProducts.map(item => ({
@@ -1185,6 +1194,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
   }
 
   const resetForm = () => {
+    dtdcSubmission.current = ''
     // Scroll to top of the page for better UX
     window.scrollTo({ top: 0, behavior: 'smooth' })
     
@@ -1235,6 +1245,9 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
       }, 100);
     }
   }
+
+  const dtdcPickup = orderConfig?.courierServices.find(s => s.value === 'dtdc_api')
+    ?.dtdcPickups?.find(p => p.pickup === selectedPickupLocation)
 
   if (!isLoaded) {
     return (
@@ -1296,7 +1309,13 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
             </select>
           </div>
 
-          <div>
+          {isDtdcApi ? (
+            <div className="rounded-md bg-white p-3 text-sm text-blue-900">
+              {!dtdcPickup ? 'Choose a pickup enabled for DTDC API.' :
+                dtdcPickup.production ? 'DTDC will book this parcel and assign an AWB on submission.' :
+                'DTDC staging · Test booking only. No live shipment will be created.'}
+            </div>
+          ) : <div>
             <label htmlFor="tracking_number" className="block text-sm font-medium text-blue-800 mb-2">
               Tracking Number
               <span className="text-xs text-blue-600 ml-2">(Optional)</span>
@@ -1318,7 +1337,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
                 </span>
                 <button
                   type="button"
-                  onClick={autoFillDtdcTrackingNumber}
+                  onClick={() => autoFillDtdcTrackingNumber()}
                   className="ml-2 text-xs text-blue-600 hover:text-blue-800 underline"
                 >
                   Get next available
@@ -1345,7 +1364,7 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
                 ⚠️ Order will be saved in Scan2Ship database only. No tracking will be assigned via Delhivery API.
               </p>
             )}
-          </div>
+          </div>}
 
           <div>
             <label htmlFor="reference_number" className="block text-sm font-medium text-blue-800 mb-2">
@@ -1380,6 +1399,18 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
       {/* Order Creation Form */}
       {selectedPickupLocation && (
         <form onSubmit={handleSubmit} className="space-y-8">
+          {isDtdcApi && (
+            <fieldset className="grid grid-cols-3 gap-4 rounded-lg border p-4">
+              <legend className="px-2 font-medium">DTDC parcel dimensions (cm)</legend>
+              {(['Length', 'Width', 'Height'] as const).map(side => (
+                <label key={side} className="text-sm">{side}
+                  <input type="number" min="0.01" step="any" required value={dimensions[side]}
+                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2"
+                    onChange={e => setDimensions({ ...dimensions, [side]: e.target.value })} />
+                </label>
+              ))}
+            </fieldset>
+          )}
           {/* Address Detail Section */}
           <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
             <h3 className="text-lg font-medium text-blue-900 mb-4">📍 Address Detail</h3>
@@ -1893,9 +1924,9 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
             
             <button
               type="submit"
-              disabled={isProcessing || !selectedPickupLocation}
+              disabled={isProcessing || !selectedPickupLocation || (isDtdcApi && !dtdcPickup)}
               className={`px-6 py-3 font-medium rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
-                isProcessing || !selectedPickupLocation
+                isProcessing || !selectedPickupLocation || (isDtdcApi && !dtdcPickup)
                   ? 'bg-gray-400 text-gray-600 cursor-not-allowed'
                   : 'bg-blue-600 text-white hover:bg-blue-700'
               }`}

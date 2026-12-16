@@ -701,6 +701,9 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
 
         </div>
 
+        <Link href={`/admin/dtdc?clientId=${encodeURIComponent(clientId)}`} className="inline-block mb-4 text-blue-700 font-medium">
+          Configure DTDC API for this client →
+        </Link>
         {/* Courier Services & Delhivery Pickup Locations */}
         <div className="space-y-6">
 

@@ -1,31 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
-import { authorizeUser, UserRole, PermissionLevel, type AuthenticatedUser } from '@/lib/auth-middleware';
+import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 import { normalizeProductDetails } from '@/lib/product-details';
-import type { Prisma } from '@prisma/client';
+import { orderAccessWhere } from '@/lib/order-access';
 import { delhiveryService } from '@/lib/delhivery';
 import { getCatalogApiKey } from '@/lib/cross-app-auth';
-
-async function orderAccessWhere(id: number, user: AuthenticatedUser): Promise<Prisma.ordersWhereUniqueInput> {
-  const where: Prisma.ordersWhereUniqueInput = { id, clientId: user.clientId };
-  if (user.role === UserRole.CHILD_USER) {
-    // Match the ownership rules of the order list, including subgroup orders.
-    try {
-      const membership = await prisma.user_sub_groups.findFirst({
-        where: { userId: user.id }, select: { subGroups: { select: { name: true } } }
-      });
-      if (membership?.subGroups?.name) {
-        where.OR = [{ sub_group: membership.subGroups.name }, { created_by: user.id }];
-      } else {
-        where.created_by = user.id;
-      }
-    } catch {
-      where.created_by = user.id;
-    }
-  }
-  return where;
-}
 
 const EDITABLE_FIELDS = new Set([
   'name', 'mobile', 'address', 'city', 'state', 'country', 'pincode',
@@ -140,11 +120,15 @@ export async function PUT(
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     const where = await orderAccessWhere(orderId, authResult.user!);
-    const existing = await prisma.orders.findUnique({ where, select: { id: true } });
+    const existing = await prisma.orders.findUnique({ where, select: { id: true, courier_service: true, tracking_id: true, pickup_location: true } });
     if (!existing) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
     
+    if ((existing.courier_service === 'dtdc_api' || String(body.courier_service).trim().toLowerCase() === 'dtdc_api') &&
+        (['courier_service', 'tracking_id', 'pickup_location'] as const).some(k => k in body && existing[k] !== body[k])) {
+      return NextResponse.json({ error: 'The DTDC carrier, pickup and AWB are set at booking.' }, { status: 409 });
+    }
     const order = await prisma.orders.update({
       where,
       data: { ...body, updated_at: new Date() }

@@ -110,6 +110,9 @@ export async function POST(request: NextRequest) {
     }
 
     const orderData = await request.json();
+    if (String(orderData.courier_service).trim().toLowerCase() === 'dtdc_api') {
+      return NextResponse.json({ error: 'Book DTDC API shipments through Create Order in Scan2Ship.' }, { status: 422 });
+    }
     try {
       orderData.product_details = normalizeProductDetails(orderData.product_details) ?? null;
     } catch (error) {

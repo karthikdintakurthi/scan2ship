@@ -63,6 +63,13 @@ export default function AdminDashboardPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {(isSuperAdmin || isMasterAdmin) && (
+          <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-lg">
+            <h3 className="mb-4 text-lg font-semibold text-gray-900">DTDC API</h3>
+            <p className="mb-4 text-gray-600">Manage booking keys, tracking access and sender details by client and pickup location.</p>
+            <Link href="/admin/dtdc" className="inline-flex rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">Configure DTDC →</Link>
+          </div>
+        )}
         {/* Client Admin: User Management */}
         {(isClientAdmin || isSuperAdmin || isMasterAdmin) && (
           <div className="bg-white rounded-lg shadow-lg p-6 border border-gray-200">

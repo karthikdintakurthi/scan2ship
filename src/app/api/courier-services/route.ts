@@ -63,10 +63,16 @@ export async function GET(request: NextRequest) {
 
     console.log(`🔍 [API_COURIER_SERVICES_GET] Raw courier services from DB:`, courierServices);
 
+    const dtdcPickups = courierServices.some(s => s.code === 'dtdc_api' && s.isActive)
+      ? await prisma.dtdc_accounts.findMany({
+          where: { clientId, enabled: true }, select: { pickup: true, production: true }
+        })
+      : [];
     // Transform courier services to match the expected format
     const formattedServices = courierServices.map(service => ({
       id: service.id,
       value: service.code,
+      ...(service.code === 'dtdc_api' ? { dtdcPickups } : {}),
       label: service.name,
       isActive: service.isActive,
       isDefault: service.isDefault,

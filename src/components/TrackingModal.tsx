@@ -31,20 +31,29 @@ interface TrackingModalProps {
   onClose: () => void
   waybillNumber: string
   courierService: string
+  orderId?: number
 }
 
-export default function TrackingModal({ isOpen, onClose, waybillNumber, courierService }: TrackingModalProps) {
+export default function TrackingModal({ isOpen, onClose, waybillNumber, courierService, orderId }: TrackingModalProps) {
+  const isDtdc = courierService.toLowerCase() === 'dtdc_api'
+  const supported = isDtdc || courierService.toLowerCase() === 'delhivery'
   const [trackingData, setTrackingData] = useState<TrackingData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (isOpen && waybillNumber && courierService.toLowerCase() === 'delhivery') {
-      fetchTrackingData()
+    if (!isOpen || !waybillNumber || !supported) return
+    // Cancel the pending request when the modal is closed or the order changes.
+    const controller = new AbortController()
+    const timer = setTimeout(() => fetchTrackingData(controller.signal), 0)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
     }
-  }, [isOpen, waybillNumber, courierService])
+  }, [isOpen, waybillNumber, courierService, orderId])
 
-  const fetchTrackingData = async () => {
+  const fetchTrackingData = async (signal?: AbortSignal) => {
+    setTrackingData(null)
     setLoading(true)
     setError(null)
     
@@ -55,12 +64,11 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
         return
       }
 
-      console.log('🔍 [TRACKING_MODAL] Sending request with headers:', {
-        'Authorization': `Bearer ${token.substring(0, 20)}...`,
-        'Content-Type': 'application/json'
-      });
-
-      const response = await fetch(`/api/tracking/delhivery?waybill=${encodeURIComponent(waybillNumber)}`, {
+      const endpoint = isDtdc
+        ? '/api/tracking/dtdc?orderId=' + orderId
+        : `/api/tracking/delhivery?waybill=${encodeURIComponent(waybillNumber)}`
+      const response = await fetch(endpoint, {
+        signal,
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -74,34 +82,37 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
         setError(result.error || 'Failed to fetch tracking data')
       }
     } catch (err) {
+      if (signal?.aborted) return
       setError('Network error while fetching tracking data')
       console.error('Tracking fetch error:', err)
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
   }
 
   const getStatusIcon = (status: string) => {
     const statusLower = status.toLowerCase()
-    if (statusLower.includes('delivered')) return <CheckCircle className="w-5 h-5 text-green-500" />
+    if (statusLower === 'delivered') return <CheckCircle className="w-5 h-5 text-green-500" />
     if (statusLower.includes('out for delivery') || statusLower.includes('in transit')) return <Truck className="w-5 h-5 text-blue-500" />
     if (statusLower.includes('picked up') || statusLower.includes('dispatched')) return <Package className="w-5 h-5 text-purple-500" />
-    if (statusLower.includes('exception') || statusLower.includes('failed')) return <AlertCircle className="w-5 h-5 text-red-500" />
+    if (statusLower.includes('exception') || statusLower.includes('failed') || statusLower.includes('not delivered')) return <AlertCircle className="w-5 h-5 text-red-500" />
     return <Clock className="w-5 h-5 text-gray-500" />
   }
 
   const getStatusColor = (status: string) => {
     const statusLower = status.toLowerCase()
-    if (statusLower.includes('delivered')) return 'text-green-600 bg-green-50'
+    if (statusLower === 'delivered') return 'text-green-600 bg-green-50'
     if (statusLower.includes('out for delivery') || statusLower.includes('in transit')) return 'text-blue-600 bg-blue-50'
     if (statusLower.includes('picked up') || statusLower.includes('dispatched')) return 'text-purple-600 bg-purple-50'
-    if (statusLower.includes('exception') || statusLower.includes('failed')) return 'text-red-600 bg-red-50'
+    if (statusLower.includes('exception') || statusLower.includes('failed') || statusLower.includes('not delivered')) return 'text-red-600 bg-red-50'
     return 'text-gray-600 bg-gray-50'
   }
 
   const formatDate = (dateString: string) => {
+    if (!dateString) return '—'
     try {
       return new Date(dateString).toLocaleString('en-IN', {
+        ...(isDtdc ? { timeZone: 'Asia/Kolkata' } : {}),
         year: 'numeric',
         month: 'short',
         day: 'numeric',
@@ -123,7 +134,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
           <div className="flex items-center space-x-3">
             <Package className="w-6 h-6 text-blue-600" />
             <div>
-              <h2 className="text-xl font-semibold text-gray-900">Package Tracking</h2>
+              <h2 className="text-xl font-semibold text-gray-900">{isDtdc ? 'DTDC Package Tracking' : 'Package Tracking'}</h2>
               <p className="text-sm text-gray-600">Waybill: {waybillNumber}</p>
             </div>
           </div>
@@ -151,7 +162,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
                 <span className="text-red-700">{error}</span>
               </div>
               <button
-                onClick={fetchTrackingData}
+                onClick={() => fetchTrackingData()}
                 className="mt-3 text-sm text-red-600 hover:text-red-800 underline"
               >
                 Try again
@@ -208,6 +219,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
               <div>
                 <h3 className="text-lg font-medium text-gray-900 mb-4">Tracking History</h3>
                 <div className="space-y-4">
+                  {!trackingData.tracking_events.length && <p>No scan history available yet.</p>}
                   {trackingData.tracking_events.map((event, index) => (
                     <div key={index} className="flex items-start space-x-3">
                       <div className="flex-shrink-0 mt-1">
@@ -234,12 +246,12 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
             </div>
           )}
 
-          {courierService.toLowerCase() !== 'delhivery' && !loading && (
+          {!supported && !loading && (
             <div className="text-center py-12">
               <AlertCircle className="w-12 h-12 text-gray-400 mx-auto mb-4" />
               <h3 className="text-lg font-medium text-gray-900 mb-2">Tracking Not Available</h3>
               <p className="text-gray-600">
-                Tracking is currently only available for Delhivery shipments.
+                In-app tracking is available for Delhivery and DTDC API shipments.
               </p>
             </div>
           )}
@@ -253,9 +265,9 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
           >
             Close
           </button>
-          {courierService.toLowerCase() === 'delhivery' && (
+          {supported && (
             <button
-              onClick={fetchTrackingData}
+              onClick={() => fetchTrackingData()}
               disabled={loading}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
             >

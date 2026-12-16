@@ -42,6 +42,7 @@ function getCourierServiceName(courierCode: string): string {
   const courierMap: { [key: string]: string } = {
     'delhivery': 'Delhivery',
     'dtdc': 'DTDC',
+    'dtdc_api': 'DTDC API',
     'india_post': 'India Post',
     'manual': 'Manual'
   };
