@@ -61,6 +61,56 @@ describe('DTDC booking', () => {
     }
   })
 
+  it.each([
+    { reason: 'Destination pincode not serviceable' },
+    { message: 'Destination pincode not serviceable' },
+    { error_message: 'Destination pincode not serviceable' },
+    { error: { message: 'Destination pincode not serviceable' } },
+    { errors: [{ reason: 'Destination pincode not serviceable' }] }
+  ])('shows the consignment rejection before any envelope message for %j', async failure => {
+    const request = jest.mocked(fetch).mockClear()
+    request.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({
+      status: 'OK', message: 'Processed', data: [{ success: false, customer_reference_number: 'ref', ...failure }]
+    }) } as Response)
+    await expect(sendBooking(account, bookingPayload(account, order, 'ref'), 'booking-key')).rejects.toMatchObject({
+      status: 422, message: 'DTDC declined the shipment. Destination pincode not serviceable'
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the reason from a request-level validation error and redacts echoed fields', async () => {
+    jest.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({
+      errorMessage: 'Invalid service for ACCT.\nMain road 9000000001 booking-key', debug: 'private'
+    }) } as Response)
+    await expect(sendBooking(account, bookingPayload(account, order, 'ref'), 'booking-key')).rejects.toMatchObject({
+      status: 422, message: 'DTDC declined the shipment. Invalid service for [redacted]. [redacted] [redacted] [redacted]'
+    })
+  })
+
+  it('returns the request reference for unsafe or missing reasons, including a non-JSON 400', async () => {
+    const request = jest.mocked(fetch)
+    request.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({
+      status: 'OK', data: [{ success: false, reason: 'Authorization: Bearer secret' }]
+    }) } as Response)
+    request.mockResolvedValueOnce(new Response('invalid JSON', { status: 400 }))
+    for (let i = 0; i < 2; i++) {
+      await expect(sendBooking(account, bookingPayload(account, order, 'S2S123'), 'booking-key')).rejects.toMatchObject({
+        status: 422, message: 'DTDC declined the shipment without a usable reason. Contact DTDC with reference S2S123.'
+      })
+    }
+  })
+
+  it('keeps mismatched rejections and server failures unconfirmed', async () => {
+    for (const status of [200, 503]) {
+      jest.mocked(fetch).mockResolvedValueOnce({ ok: status === 200, status, json: async () => ({
+        data: [{ success: false, customer_reference_number: 'other', reason: 'Other order failed' }]
+      }) } as Response)
+      await expect(sendBooking(account, bookingPayload(account, order, 'ref'), 'booking-key')).rejects.toThrow(
+        status === 200 ? 'Unconfirmed AWB' : 'Unknown booking outcome'
+      )
+    }
+  })
+
   it('accepts only a successful matching parent AWB, even for HTTP 200', async () => {
     const payload = bookingPayload(account, order, 'ref')
     const item = { success: true, customer_reference_number: 'ref', reference_number: 'ABC', pieces: [{ reference_number: 'ABC001' }] }

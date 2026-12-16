@@ -50,6 +50,38 @@ export function bookingPayload(account: dtdc_accounts, order: Prisma.ordersUnche
   }] }
 }
 
+// DTDC can reject an individual consignment in an otherwise successful response.
+// Only inspect diagnostic fields. The rest of the response can echo the request.
+function rejectionReason(value: unknown, depth = 0): string {
+  if (typeof value === 'string') {
+    const text = value.trim()
+    return /^(ok|success|failed|failure|error|false|null)$/i.test(text) ? '' : text
+  }
+  if (!value || typeof value !== 'object' || depth >= 4) return ''
+  const fields = ['reason', 'failure_reason', 'error_message', 'errorMessage', 'message', 'error', 'errors', 'remarks', 'details']
+  const candidates = Array.isArray(value) ? value.slice(0, 5) : fields.map(field => (value as Record<string, unknown>)[field])
+  for (const candidate of candidates) {
+    const reason = rejectionReason(candidate, depth + 1)
+    if (reason) return reason
+  }
+  return ''
+}
+
+function declined(reason: string, shipment: ReturnType<typeof bookingPayload>['consignments'][number], key: string) {
+  const { origin_details: sender, destination_details: recipient } = shipment
+  let detail = reason
+  for (const secret of [key, shipment.customer_code, sender.address_line_1, recipient.address_line_1,
+    sender.phone, recipient.phone, sender.name, recipient.name]) {
+    if (secret) detail = detail.replaceAll(secret, '[redacted]')
+  }
+  detail = detail.replace(/\s+/g, ' ').trim()
+  if (!detail || /[<>{}]|https?:\/\/|api[_ -]?key|authorization|bearer |password|token|stack trace/i.test(detail)) {
+    return new BookingError(`DTDC declined the shipment without a usable reason. Contact DTDC with reference ${shipment.customer_reference_number}.`, 422)
+  }
+  detail = detail.replace(/\S+@\S+|\b\d{10,}\b/g, '[redacted]').slice(0, 300)
+  return new BookingError(`DTDC declined the shipment. ${detail}`, 422)
+}
+
 export async function sendBooking(account: dtdc_accounts, payload: ReturnType<typeof bookingPayload>, key: string) {
   const host = account.production ? 'https://pxapi.dtdc.in' : 'https://alphademodashboardapi.shipsy.io'
   const response = await fetch(host + '/api/customer/integration/consignment/softdata', {
@@ -57,13 +89,15 @@ export async function sendBooking(account: dtdc_accounts, payload: ReturnType<ty
     body: JSON.stringify(payload), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000)
   })
   if (response.status === 401) throw new BookingError('DTDC rejected the API key. Contact your super admin.', 422)
-  if (response.status === 400) throw new BookingError('DTDC rejected the shipment. Check the address and package details.', 422)
-  if (!response.ok) throw new Error('Unknown booking outcome')
-  const result = await response.json()
+  if (!response.ok && response.status !== 400) throw new Error('Unknown booking outcome')
+  const shipment = payload.consignments[0]
+  const result = await response.json().catch(() => null)
   const item = Array.isArray(result?.data) && result.data.length === 1 ? result.data[0] : null
-  const reference = payload.consignments[0].customer_reference_number
-  if (item?.success === false && (!item.customer_reference_number || item.customer_reference_number === reference)) {
-    throw new BookingError('DTDC declined this shipment. Verify the service, pincode and package details.', 422)
+  const reference = shipment.customer_reference_number
+  const matches = !item?.customer_reference_number || item.customer_reference_number === reference
+  if (response.status === 400 || (item?.success === false && matches)) {
+    const reason = matches ? rejectionReason(item) || rejectionReason(result) : ''
+    throw declined(reason, shipment, key)
   }
   if (result?.status !== 'OK' || item?.success !== true || item.customer_reference_number !== reference ||
       typeof item.reference_number !== 'string' || !item.reference_number.trim()) throw new Error('Unconfirmed AWB')
