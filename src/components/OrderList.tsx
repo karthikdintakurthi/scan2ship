@@ -6,6 +6,7 @@ import { getActiveCourierServices } from '@/lib/courier-service-config'
 import { useAuth } from '@/contexts/AuthContext'
 import ExcelJS from 'exceljs'
 import TrackingModal from './TrackingModal'
+import { isDtdcCourier } from '@/lib/dtdc/courier'
 import ImageModal from './ImageModal'
 import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 
@@ -151,6 +152,7 @@ export default function OrderList() {
   // Delete confirmation state
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   
   // Tracking modal state
   const [showTrackingModal, setShowTrackingModal] = useState(false)
@@ -1607,6 +1609,7 @@ export default function OrderList() {
   const deleteOrders = async () => {
     if (selectedOrders.size === 0) return
     
+    setDeleteError('')
     setDeleting(true)
     try {
       const orderIds = Array.from(selectedOrders)
@@ -1625,23 +1628,23 @@ export default function OrderList() {
         body: JSON.stringify({ orderIds }),
       })
       
-      if (response.ok) {
-        // Remove deleted orders from local state
-        setOrders(prevOrders => prevOrders.filter(order => !selectedOrders.has(order.id)))
-        // Clear selection
-        setSelectedOrders(new Set())
-        // Close modal
-        setShowDeleteModal(false)
-        // Refresh orders to update pagination
+      const result = await response.json()
+      const removed = new Set<number>(result.deletedOrders?.map((order: { id: number }) => order.id) ?? [])
+      if (removed.size > 0) {
+        setOrders(prev => prev.filter(order => !removed.has(order.id)))
+        setSelectedOrders(new Set(orderIds.filter(id => !removed.has(id))))
         fetchOrders(currentPage, searchTerm, fromDate, toDate, selectedPickupLocation, selectedCourierService, selectedTrackingStatus, selectedSubGroup)
-        alert(`Successfully deleted ${orderIds.length} order${orderIds.length !== 1 ? 's' : ''}`)
-      } else {
-        const error = await response.json()
-        alert(`Failed to delete orders: ${error.error}`)
       }
-    } catch (error) {
-      console.error('Error deleting orders:', error)
-      alert('Error deleting orders. Please try again.')
+      if (!response.ok || !result.success) {
+        const summary = removed.size ? `Deleted ${removed.size} of ${orderIds.length} orders.\n` : ''
+        setDeleteError(summary + (result.error || 'Deletion could not be confirmed. Refresh and check the orders.'))
+        return
+      }
+      setSelectedOrders(new Set())
+      setShowDeleteModal(false)
+      alert(`Successfully deleted ${removed.size} order${removed.size !== 1 ? 's' : ''}`)
+    } catch {
+      setDeleteError('No confirmation received. Refresh and check the shipments before retrying.')
     } finally {
       setDeleting(false)
     }
@@ -1931,7 +1934,7 @@ export default function OrderList() {
             </div>
             <div className="flex items-center space-x-3">
               <button
-                onClick={() => setShowDeleteModal(true)}
+                onClick={() => { setDeleteError(''); setShowDeleteModal(true) }}
                 className="px-4 py-2 bg-red-600 text-white text-sm font-medium rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 flex items-center"
               >
                 <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2870,12 +2873,19 @@ export default function OrderList() {
                   Delete {selectedOrders.size} Order{selectedOrders.size !== 1 ? 's' : ''}?
                 </h3>
                 <p className="text-sm text-gray-500 mb-6">
-                  This action cannot be undone. This will permanently delete the selected order{selectedOrders.size !== 1 ? 's' : ''} and all associated data.
+                  Deleting an order is permanent.
                 </p>
-                {orders.some(o => selectedOrders.has(o.id) && o.courier_service === 'dtdc_api') && (
+                {orders.some(o => selectedOrders.has(o.id) && (isDtdcCourier(o.courier_service) ||
+                  o.courier_service.trim().toLowerCase() === 'delhivery')) && (
                   <p className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-                    Deleting here leaves the DTDC booking active. Cancel it directly with DTDC first.
+                    Scan2Ship will request cancellation of the selected DTDC and Delhivery shipments.
+                    Each order stays here until its carrier confirms cancellation.
                   </p>
+                )}
+                {deleteError && (
+                  <div role="alert" className="mb-4 max-h-48 overflow-auto whitespace-pre-line break-words rounded-md bg-red-50 p-3 text-left text-sm text-red-800">
+                    {deleteError}
+                  </div>
                 )}
                 <div className="flex space-x-3">
                   <button
@@ -2883,7 +2893,7 @@ export default function OrderList() {
                     disabled={deleting}
                     className="flex-1 px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 disabled:opacity-50"
                   >
-                    Cancel
+                    {deleteError ? 'Close' : 'Cancel'}
                   </button>
                   <button
                     onClick={deleteOrders}

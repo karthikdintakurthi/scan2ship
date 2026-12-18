@@ -2,7 +2,7 @@
 
 ## Implemented scope and setup
 
-The Scan2Ship order form now supports DTDC API booking and on-demand tracking. The original design review below describes a broader rollout. Official DTDC labels, cancellation, scheduled tracking and partner imports remain separate work.
+The Scan2Ship order form now supports DTDC API booking, on-demand tracking and cancellation on deletion. The original design review below describes a broader rollout. Official DTDC labels, scheduled tracking and partner imports remain separate work.
 
 1. Apply the [database migration](../../prisma/migrations/20261216180000_dtdc_api/migration.sql), run `npx prisma generate` and restart the app. Use `npx prisma migrate deploy` on databases managed by Prisma Migrate. The partial unique index in the SQL migration enforces one active environment per pickup.
 2. Configure the existing server-only `ENCRYPTION_KEY` with a stable secret of at least 32 characters. Keep the same key across instances and restarts. Changing it requires re-encrypting credentials first.
@@ -12,7 +12,9 @@ The Scan2Ship order form now supports DTDC API booking and on-demand tracking. T
 
 **Tracking manual slips** — In **View Orders**, click the tracking number for any courier code beginning with `dtdc` (case-insensitive), including `dtdc`, `dtdc_cod`, `dtdc_plus` and `dtdc_api`. Orders with a linked booking keep the original account. Other orders use the enabled DTDC account for the same client and pickup location. Tracking an existing slip never books a shipment or consumes an order credit. Only `dtdc_api` triggers automatic booking.
 
-**Recovery** — The form reuses an idempotency key for retries until success or reset. A confirmed rejection releases the credit. For an unknown outcome, check the displayed customer reference with DTDC before starting over. The `dtdc_bookings` row records the request and any assigned AWB. If the app failed after receiving an AWB, retry the unchanged submission without resetting. Investigate stale rows with no order and a nonzero reservation before releasing credits. Deleting a local order does not cancel the shipment with DTDC.
+**Recovery** — The form reuses an idempotency key for retries until success or reset. A confirmed rejection releases the credit. For an unknown outcome, check the displayed customer reference with DTDC before starting over. The `dtdc_bookings` row records the request and any assigned AWB. If the app failed after receiving an AWB, retry the unchanged submission without resetting. Investigate stale rows with no order and a nonzero reservation before releasing credits.
+
+**Deleting orders** — Both delete endpoints require a matching cancellation confirmation for each DTDC or Delhivery order. DTDC API orders use the original booking account even when it is disabled for new bookings. Manual DTDC variants use the enabled account for the same client and pickup. If the waybill or account is missing, the carrier refuses the request, or the outcome is unclear, the order stays in Scan2Ship. View Orders lists failures by order ID. In a mixed batch, confirmed orders are deleted individually and only deleted orders qualify for inventory restoration. Check uncertain outcomes with the carrier before retrying.
 
 **Verification** — Tested in a local browser with simulated carrier responses, including role checks, tenant isolation, concurrent submissions, rejected bookings, credit handling and tracking refresh. Live carrier behavior still requires DTDC credentials.
 
@@ -36,7 +38,7 @@ Use the `api-key` header on the server. The shared path prefix is `/api/customer
 | 3. Shipping Label v2, pp. 2–8 | GET `/shippinglabel/stream` | Query by AWB in `reference_number`, required `label_code` and optional `label_format` (default `pdf`). Raw PDF is the simplest path. The Base64 example wraps `label` and `referenceNumber` in JSON despite the prose describing a string. |
 | 4. Cancellation v2, pp. 2–4 | POST `/cancel` | Send JSON `{"AWBNo":["<awb>"],"customerCode":"<code>"}`. Check the envelope and require an individually successful matching `successConsignments[].reference_number`. A missing or unrelated result cannot confirm cancellation. |
 
-**Production blocker** — The cancellation guide prints `http://pxapi.dtdc.in`. Obtain a confirmed HTTPS endpoint from DTDC before live use. Never send the key over HTTP or follow a downgrade redirect. The sample request and response AWBs differ, and a partial-failure example is missing. Ask for actual success, ineligible, duplicate and mixed results.
+**Cancellation transport** — The production endpoint uses HTTPS at `https://pxapi.dtdc.in/api/customer/integration/consignment/cancel`. The guide prints HTTP. The client refuses redirects and only sends one AWB per request. The sample request and response AWBs differ, so the client verifies the returned AWB against the actual request. An HTTPS OPTIONS check succeeded. Cancellation POSTs have been tested with simulated responses only.
 
 For these APIs, handle 400 as invalid input and 401 as an account problem. Check the response type and body even on 200. The label and cancellation response tables repeat booking language, so rely on action-specific checks and validate using staging fixtures.
 

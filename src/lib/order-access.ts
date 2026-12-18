@@ -3,7 +3,11 @@ import { prisma } from '@/lib/prisma'
 import { UserRole, type AuthenticatedUser } from '@/lib/auth-middleware'
 
 export async function orderAccessWhere(id: number, user: AuthenticatedUser): Promise<Prisma.ordersWhereUniqueInput> {
-  const where: Prisma.ordersWhereUniqueInput = { id, clientId: user.clientId };
+  return { ...await orderAccessScope(user), id }
+}
+
+export async function orderAccessScope(user: AuthenticatedUser): Promise<Prisma.ordersWhereInput> {
+  const where: Prisma.ordersWhereInput = { clientId: user.clientId };
   if (user.role === UserRole.CHILD_USER) {
     // Match the ownership rules of the order list, including subgroup orders.
     try {

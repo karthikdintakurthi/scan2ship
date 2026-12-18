@@ -209,7 +209,6 @@ export async function getDelhiveryApiKey(pickupLocation: string, clientId?: stri
             const match = apiKey.match(/'([^']+)'/);
             if (match) {
               apiKey = match[1];
-              console.log(`🔑 [SERVER] Extracted clean API key from JavaScript code: ${apiKey}`);
             }
           }
           
