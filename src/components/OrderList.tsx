@@ -83,6 +83,13 @@ interface Order {
   products?: any[] // JSON array of selected products from catalog-app
 }
 
+const courierNames: Record<string, string> = {
+  delhivery: 'Delhivery',
+  dtdc: 'DTDC',
+  india_post: 'India Post',
+  manual: 'Manual'
+}
+
 export default function OrderList() {
   const { currentUser, currentClient } = useAuth()
   const [orders, setOrders] = useState<Order[]>([])
@@ -172,10 +179,13 @@ export default function OrderList() {
   const hasPrevPage = currentPage > 1
 
   // Helper functions to get human-readable labels
-  const getCourierServiceLabel = (value: string) => {
-    const service = courierServices.find(s => s.value === value);
-    return service ? service.label : value;
-  };
+  const getCourierServiceLabel = useCallback((value: string) => {
+    const code = value.trim().toLowerCase()
+    // Historical orders may no longer have an entry in the active courier list.
+    if (code === 'dtdc_api') return 'DTDC Express'
+    const service = courierServices.find(s => s.value === value)
+    return service?.label || courierNames[code] || value
+  }, [courierServices])
 
   const getPickupLocationLabel = (value: string) => {
     const location = pickupLocations.find(l => l.value === value);
@@ -1290,7 +1300,7 @@ export default function OrderList() {
       }
 
       if (selectedCourierService) {
-        const courierName = courierServices.find(service => service.value === selectedCourierService)?.label || selectedCourierService
+        const courierName = getCourierServiceLabel(selectedCourierService)
         filename += `_${courierName.replace(/\s+/g, '_')}`
       }
 
@@ -1376,19 +1386,6 @@ export default function OrderList() {
         return <span className="px-2 py-1 text-xs bg-gray-100 text-gray-600 rounded">❓ Not Connected</span>
     }
   }
-
-  const getCourierServiceName = (courierCode: string): string => {
-    const courierMap: { [key: string]: string } = {
-      'delhivery': 'Delhivery',
-      'dtdc': 'DTDC',
-      'dtdc_api': 'DTDC API',
-      'india_post': 'India Post',
-      'manual': 'Manual'
-    }
-    return courierMap[courierCode.toLowerCase()] || courierCode
-  }
-
-
 
   // Checkbox functions
   const handleSelectAll = () => {
@@ -1751,7 +1748,7 @@ export default function OrderList() {
                 <option value="">All Courier Services</option>
                 {courierServices.map((service) => (
                   <option key={service.value} value={service.value}>
-                    {service.label}
+                    {getCourierServiceLabel(service.value)}
                   </option>
                 ))}
               </select>
@@ -1878,7 +1875,7 @@ export default function OrderList() {
             )}
             {selectedCourierService && (
               <span className="px-2 py-1 bg-orange-100 text-orange-800 rounded-md">
-                🚚 {courierServices.find(service => service.value === selectedCourierService)?.label}
+                🚚 {getCourierServiceLabel(selectedCourierService)}
               </span>
             )}
             {selectedSubGroup && currentUser?.role !== 'child_user' && (
@@ -2521,7 +2518,7 @@ export default function OrderList() {
                             className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                           >
                             <option value="delhivery">Delhivery</option>
-                            {selectedOrder.courier_service === 'dtdc_api' && <option value="dtdc_api">DTDC API</option>}
+                            {selectedOrder.courier_service === 'dtdc_api' && <option value="dtdc_api">{getCourierServiceLabel(selectedOrder.courier_service)}</option>}
                             <option value="dtdc">DTDC</option>
                             <option value="india_post">India Post</option>
                             <option value="blue_dart">Blue Dart</option>
@@ -2620,7 +2617,7 @@ export default function OrderList() {
                       </>
                     ) : (
                       <>
-                        <div><span className="font-medium">Courier:</span> {selectedOrder.courier_service}</div>
+                        <div><span className="font-medium">Courier:</span> {getCourierServiceLabel(selectedOrder.courier_service)}</div>
                         <div><span className="font-medium">Pickup Location:</span> {selectedOrder.pickup_location}</div>
                         <div><span className="font-medium">Package Value:</span> {formatCurrency(selectedOrder.package_value)}</div>
                         <div><span className="font-medium">Weight:</span> {selectedOrder.weight} g</div>
@@ -2788,14 +2785,14 @@ export default function OrderList() {
 
               {!(selectedOrder.courier_service && typeof selectedOrder.courier_service === 'string' && selectedOrder.courier_service.toLowerCase() === 'delhivery') ? (
                 <div className="mt-6 p-4 bg-blue-50 rounded-lg">
-                  <h4 className="font-medium text-gray-900 mb-3">{getCourierServiceName(selectedOrder.courier_service)} Tracking</h4>
+                  <h4 className="font-medium text-gray-900 mb-3">{getCourierServiceLabel(selectedOrder.courier_service)} Tracking</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-gray-900">
                     <div>
                       <div><span className="font-medium">Tracking Number:</span> {selectedOrder.tracking_id || selectedOrder.reference_number || 'Not assigned'}</div>
                       <div><span className="font-medium">Reference Number:</span> {selectedOrder.reference_number || 'Not assigned'}</div>
                     </div>
                     <div>
-                      <div><span className="font-medium">Service:</span> {getCourierServiceName(selectedOrder.courier_service)}</div>
+                      <div><span className="font-medium">Service:</span> {getCourierServiceLabel(selectedOrder.courier_service)}</div>
                       <div><span className="font-medium">Status:</span> <span className="px-2 py-1 text-xs bg-green-100 text-green-800 rounded">✅ Active</span></div>
                     </div>
                   </div>
