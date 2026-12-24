@@ -1,124 +1,37 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { NextRequest, NextResponse } from 'next/server'
+import { prisma } from '@/lib/prisma'
+import { applySecurityMiddleware } from '@/lib/security-middleware'
 
 export async function POST(request: NextRequest) {
   try {
-    const { mobile } = await request.json();
-
-    // Validate mobile number
-    if (!mobile) {
-      return NextResponse.json({ error: 'Mobile number is required' }, { status: 400 });
+    const blocked = await applySecurityMiddleware(request, new NextResponse(), { rateLimit: 'api' })
+    if (blocked) return blocked
+    const body = await request.json().catch(() => null)
+    const mobile = typeof body?.mobile === 'string' ? body.mobile.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '') : ''
+    const reference = typeof body?.reference === 'string' ? body.reference.trim() : ''
+    if (!/^[6-9]\d{9}$/.test(mobile) || !reference || reference.length > 128) {
+      return NextResponse.json({ error: 'Enter your mobile number and order reference or tracking number.' }, { status: 400 })
     }
 
-    // Clean and validate mobile number format
-    const cleanMobile = mobile.replace(/\D/g, '');
-    
-    // Handle different mobile number formats
-    let searchMobile = cleanMobile;
-    if (cleanMobile.length === 12 && cleanMobile.startsWith('91')) {
-      searchMobile = cleanMobile.substring(2);
-    } else if (cleanMobile.length === 13 && cleanMobile.startsWith('91')) {
-      searchMobile = cleanMobile.substring(3);
+    // Never enumerate the order history of a phone number. Ambiguous matches require a more specific reference.
+    const matches = await prisma.orders.findMany({
+      where: { AND: [
+        { OR: [{ mobile }, { reseller_mobile: mobile }] },
+        { OR: [{ reference_number: reference }, { tracking_id: reference }] }
+      ] },
+      select: {
+        courier_service: true, tracking_id: true, tracking_status: true, created_at: true,
+        clients: { select: { companyName: true } }
+      },
+      take: 2
+    })
+    if (matches.length !== 1) {
+      return NextResponse.json({ error: 'No unique match. Check the mobile number and full reference or tracking number.' }, { status: 404 })
     }
-
-    // Validate mobile number format (should be 10 digits starting with 6-9)
-    if (searchMobile.length !== 10 || !/^[6-9]\d{9}$/.test(searchMobile)) {
-      return NextResponse.json({ 
-        error: 'Please enter a valid 10-digit mobile number' 
-      }, { status: 400 });
-    }
-
-    console.log('🔍 [TRACKING_API] Searching for orders with mobile:', searchMobile);
-
-    // Fetch orders grouped by client
-    // Search by both customer mobile and reseller mobile
-    const orders = await prisma.$queryRaw`
-      SELECT 
-        o.id,
-        o."clientId",
-        o.name,
-        o.mobile,
-        o.reseller_mobile,
-        o.address,
-        o.city,
-        o.state,
-        o.pincode,
-        o.courier_service,
-        o.package_value,
-        o.weight,
-        o.total_items,
-        o.tracking_id,
-        o.reference_number,
-        o.is_cod,
-        o.cod_amount,
-        o.created_at,
-        c.id as "client_id",
-        c.name as "client_name",
-        c."companyName" as "client_company_name",
-        CASE 
-          WHEN o.mobile = ${searchMobile} THEN 'customer'
-          WHEN o.reseller_mobile = ${searchMobile} THEN 'reseller'
-        END as "search_type"
-      FROM orders o
-      LEFT JOIN clients c ON o."clientId" = c.id
-      WHERE o.mobile = ${searchMobile} OR o.reseller_mobile = ${searchMobile}
-      ORDER BY o.created_at DESC
-    ` as any[];
-
-    console.log(`🔍 [TRACKING_API] Found ${orders.length} orders for mobile: ${searchMobile}`);
-
-    // Group orders by client
-    const ordersByClient = orders.reduce((acc, order) => {
-      const clientId = order.clientId;
-      const clientName = order.client_company_name || order.client_name;
-      
-      if (!acc[clientId]) {
-        acc[clientId] = {
-          clientId,
-          clientName,
-          orders: []
-        };
-      }
-      
-      acc[clientId].orders.push({
-        id: order.id,
-        name: order.name,
-        mobile: order.mobile,
-        reseller_mobile: order.reseller_mobile,
-        search_type: order.search_type,
-        tracking_id: order.tracking_id,
-        courier_service: order.courier_service,
-        created_at: order.created_at,
-        package_value: order.package_value,
-        weight: order.weight,
-        total_items: order.total_items,
-        address: order.address,
-        city: order.city,
-        state: order.state,
-        pincode: order.pincode,
-        is_cod: order.is_cod,
-        cod_amount: order.cod_amount
-      });
-      
-      return acc;
-    }, {} as Record<string, any>);
-
-    const groupedOrders = Object.values(ordersByClient);
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        mobile: searchMobile,
-        totalOrders: orders.length,
-        ordersByClient: groupedOrders
-      }
-    });
-
-  } catch (error) {
-    console.error('❌ [TRACKING_API] Error fetching orders:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch orders. Please try again.' },
-      { status: 500 }
-    );
+    const { clients, ...order } = matches[0]
+    return NextResponse.json({ success: true, data: { ...order, clientName: clients.companyName } },
+      { headers: { 'Cache-Control': 'private, no-store' } })
+  } catch {
+    return NextResponse.json({ error: 'Unable to look up tracking right now.' }, { status: 500 })
   }
 }

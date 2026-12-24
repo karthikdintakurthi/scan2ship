@@ -59,6 +59,7 @@ export default function Navigation() {
     // Super Admin view
     navigation = [
       { name: 'Admin Dashboard', href: '/admin', current: pathname === '/admin' },
+      { name: 'Credit Management', href: '/admin/credits', current: pathname === '/admin/credits' },
     ];
   } else if (currentUser?.role === 'client_admin') {
     console.log('✅ [NAVIGATION] Setting up client admin navigation');

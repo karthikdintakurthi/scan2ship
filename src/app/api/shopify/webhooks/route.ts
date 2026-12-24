@@ -481,7 +481,7 @@ async function processOrderCreation(
       await prisma.shopify_orders.update({
         where: { id: shopifyOrderId },
         data: {
-          orderId: scan2shipOrder.id,
+          scan2shipOrderId: scan2shipOrder.id,
           status: 'synced',
           updatedAt: new Date()
         }
@@ -641,9 +641,10 @@ async function handleFulfillmentCreate(clientId: string, fulfillmentData: Shopif
     });
 
     // If we have a Scan2Ship order, update it with tracking information
-    if (shopifyOrder.orderId) {
+    if (shopifyOrder.scan2shipOrderId) {
       await updateScan2ShipOrderWithTracking(
-        shopifyOrder.orderId,
+        clientId,
+        shopifyOrder.scan2shipOrderId,
         trackingNumber,
         trackingCompany,
         trackingUrl
@@ -662,7 +663,7 @@ async function handleFulfillmentCreate(clientId: string, fulfillmentData: Shopif
       // Get integration to retrieve access token
       const integration = await prisma.shopify_integrations.findFirst({
         where: {
-          shopDomain: shopDomain,
+          clientId, shopDomain: shopDomain,
           isActive: true
         }
       });
@@ -689,13 +690,14 @@ async function handleFulfillmentCreate(clientId: string, fulfillmentData: Shopif
           await prisma.shopify_orders.update({
             where: { id: shopifyOrder.id },
             data: {
-              orderId: scan2shipOrder.id,
+              scan2shipOrderId: scan2shipOrder.id,
               updatedAt: new Date()
             }
           });
 
           // Update with tracking information
           await updateScan2ShipOrderWithTracking(
+            clientId,
             scan2shipOrder.id,
             trackingNumber,
             trackingCompany,
@@ -760,9 +762,10 @@ async function handleFulfillmentUpdate(clientId: string, fulfillmentData: Shopif
     });
 
     // If we have a Scan2Ship order and tracking info, update it
-    if (shopifyOrder.orderId && trackingNumber) {
+    if (shopifyOrder.scan2shipOrderId && trackingNumber) {
       await updateScan2ShipOrderWithTracking(
-        shopifyOrder.orderId,
+        clientId,
+        shopifyOrder.scan2shipOrderId,
         trackingNumber,
         trackingCompany,
         trackingUrl
@@ -780,6 +783,7 @@ async function handleFulfillmentUpdate(clientId: string, fulfillmentData: Shopif
  * Update Scan2Ship order with tracking information from Shopify fulfillment
  */
 async function updateScan2ShipOrderWithTracking(
+  clientId: string,
   orderId: number,
   trackingNumber: string,
   trackingCompany?: string,
@@ -790,7 +794,7 @@ async function updateScan2ShipOrderWithTracking(
 
     // Update the Scan2Ship order with tracking information
     await prisma.orders.update({
-      where: { id: orderId },
+      where: { id: orderId, clientId },
       data: {
         tracking_id: trackingNumber,
         updated_at: new Date()
@@ -802,14 +806,14 @@ async function updateScan2ShipOrderWithTracking(
     // Trigger webhooks for tracking update
     await WebhookService.triggerWebhooks('order.tracking_updated', {
       order: { id: orderId, trackingId: trackingNumber },
-      client: { id: orderId }, // This should be the actual client ID
+      client: { id: clientId },
       source: 'shopify_fulfillment',
       tracking: {
         number: trackingNumber,
         company: trackingCompany,
         url: trackingUrl
       }
-    }, 'a2977c64-362e-4f50-8c9c-32660b1f5b5a', orderId);
+    }, clientId, orderId);
 
   } catch (error) {
     console.error('❌ [SCAN2SHIP_UPDATE] Error updating Scan2Ship order:', error);

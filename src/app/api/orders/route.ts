@@ -193,9 +193,9 @@ export async function POST(request: NextRequest) {
     
     // Handle products field - convert to JSON if present
     if (orderData.products && Array.isArray(orderData.products)) {
-      console.log('🔍 [API_ORDERS_POST] Products data received:', orderData.products);
+
       processedOrderData.products = JSON.stringify(orderData.products);
-      console.log('🔍 [API_ORDERS_POST] Products data saved as JSON:', processedOrderData.products);
+
     }
     
     // Apply user's custom from address for this courier (overrides profile/address when order uses selected courier)
@@ -214,14 +214,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Log the processed data for debugging
-    console.log('🔍 [API_ORDERS_POST] Processed order data:', processedOrderData);
+
 
     // Handle Delhivery API call first if courier service is Delhivery (case-insensitive) and skip_tracking is not enabled
     let delhiveryResponse = null;
     if (orderData.courier_service && typeof orderData.courier_service === 'string' && orderData.courier_service.toLowerCase() === 'delhivery' && !orderData.skip_tracking) {
       try {
         console.log('🚚 [API_ORDERS_POST] Calling Delhivery API before creating order');
-        console.log('🚚 [API_ORDERS_POST] Order data being sent to Delhivery:', JSON.stringify(processedOrderData, null, 2));
+
         console.log('🚚 [API_ORDERS_POST] Pickup location:', processedOrderData.pickup_location);
         
         // Create a temporary order object for Delhivery API call
@@ -231,8 +231,7 @@ export async function POST(request: NextRequest) {
         };
         
         delhiveryResponse = await delhiveryService.createOrder(tempOrder);
-        
-        console.log('🚚 [API_ORDERS_POST] Delhivery API response received:', JSON.stringify(delhiveryResponse, null, 2));
+
         
         if (!delhiveryResponse.success) {
           console.log('❌ [API_ORDERS_POST] Delhivery API failed, not creating order');

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import { RechargeHistory } from '@/components/RechargeRequests';
 import RechargeModal from '@/components/RechargeModal';
 
 interface CreditTransaction {
@@ -52,6 +53,7 @@ export default function CreditsPage() {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [rechargeRevision, setRechargeRevision] = useState(0);
   const [showRechargeModal, setShowRechargeModal] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
 
@@ -131,10 +133,8 @@ export default function CreditsPage() {
   };
 
   const handleRechargeSuccess = () => {
-    // Refresh credits after successful recharge
-    fetchCredits();
-    fetchTransactions();
-    setSuccessMessage('Credits recharged successfully!');
+    setRechargeRevision(v => v + 1);
+    setSuccessMessage('Request submitted. Credits will be added after super admin approval.');
     setTimeout(() => setSuccessMessage(''), 5000); // Clear after 5 seconds
   };
 
@@ -257,6 +257,8 @@ export default function CreditsPage() {
             </div>
           </div>
         )}
+
+        <RechargeHistory key={currentUser.id} revision={rechargeRevision} />
 
         {/* Credit Costs */}
         <div className="bg-white rounded-lg shadow mb-8">

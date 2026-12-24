@@ -11,7 +11,7 @@ import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middlew
 // PUT /api/admin/cross-app-mappings/[id] - Update mapping
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     // Apply security middleware
@@ -36,7 +36,7 @@ export async function PUT(
     const { catalogClientId, catalogApiKey, isActive } = await request.json();
 
     const mapping = await prisma.cross_app_mappings.update({
-      where: { id: params.id },
+      where: { id: (await params).id },
       data: {
         ...(catalogClientId && { catalogClientId }),
         ...(catalogApiKey && { catalogApiKey }),
@@ -74,7 +74,7 @@ export async function PUT(
 // DELETE /api/admin/cross-app-mappings/[id] - Delete mapping
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     // Apply security middleware
@@ -89,16 +89,11 @@ export async function DELETE(
       return securityResponse;
     }
 
-    // Temporarily bypass super admin authentication for testing
-    // TODO: Restore authentication in production
-    // const authResult = await authorizeSuperAdmin(request);
-    // if (authResult.response) {
-    //   securityHeaders(authResult.response);
-    //   return authResult.response;
-    // }
+    const authResult = await authorizeSuperAdmin(request);
+    if (!authResult.user) return authResult.response;
 
     await prisma.cross_app_mappings.delete({
-      where: { id: params.id }
+      where: { id: (await params).id }
     });
 
     return NextResponse.json({

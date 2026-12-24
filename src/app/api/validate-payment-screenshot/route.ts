@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { CreditService } from '@/lib/credit-service';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 import { 
@@ -21,7 +19,7 @@ export async function POST(request: NextRequest) {
     const securityResponse = await applySecurityMiddleware(
       request,
       new NextResponse(),
-      { rateLimit: 'api', cors: true, securityHeaders: true }
+      { rateLimit: 'upload', cors: true, securityHeaders: true }
     );
     
     if (securityResponse) {
@@ -42,34 +40,20 @@ export async function POST(request: NextRequest) {
       return authResult.response;
     }
 
-    const auth = { user: authResult.user!, client: authResult.user!.client };
-
-    const { client, user } = auth;
-
-    console.log('✅ [API_VALIDATE_PAYMENT_SCREENSHOT] Authentication successful:', {
-      userId: user.id,
-      clientId: client.id,
-      clientName: client.companyName
-    });
-
     // Parse the request body
     const formData = await request.formData();
     const screenshot = formData.get('screenshot') as File;
     const expectedAmount = parseInt(formData.get('expectedAmount') as string);
     const transactionRef = formData.get('transactionRef') as string;
 
-    if (!screenshot || !expectedAmount || !transactionRef) {
+    if (!(screenshot instanceof File) || !screenshot.type.startsWith('image/') ||
+        !screenshot.size || screenshot.size > 5 * 1024 * 1024 ||
+        !Number.isSafeInteger(expectedAmount) || expectedAmount <= 0 ||
+        typeof transactionRef !== 'string' || !transactionRef || transactionRef.length > 128) {
       return NextResponse.json({ 
-        error: 'Screenshot, expected amount, and transaction reference are required' 
+        error: 'Provide a payment image up to 5 MB, a positive amount and a transaction reference'
       }, { status: 400 });
     }
-
-    console.log('📋 [API_VALIDATE_PAYMENT_SCREENSHOT] Request details:', {
-      screenshotSize: screenshot.size,
-      screenshotType: screenshot.type,
-      expectedAmount,
-      transactionRef
-    });
 
     // Check if OpenAI API key is configured
     const openaiApiKey = process.env.OPENAI_API_KEY;
@@ -85,6 +69,7 @@ export async function POST(request: NextRequest) {
     console.log('🖼️ [API_VALIDATE_PAYMENT_SCREENSHOT] Image converted to base64, size:', base64Image.length);
 
     // Prepare OpenAI Vision API request with enhanced prompt
+    const payee = process.env.NEXT_PUBLIC_UPI_ID || 'scan2ship@ybl';
     const basePrompt = `You are a payment validation expert. Analyze this payment screenshot and extract the following information in JSON format:
 
 1. UTR Number: Look for UTR (Unique Transaction Reference) number, Transaction Reference, Payment Reference, or similar identifiers
@@ -97,10 +82,10 @@ IMPORTANT VALIDATION RULES:
 - Only extract UTR numbers that are explicitly labeled as UTR, Transaction Reference, Payment Reference, etc.
 - Do NOT extract barcodes, QR codes, or random numbers
 - The payment amount must match exactly with the expected amount: ₹${expectedAmount.toLocaleString()}
-- The UPI ID must be exactly "scan2ship@ybl" (case-sensitive)
+- The UPI ID must be exactly "${payee}" (case-sensitive)
 - If amounts don't match, mark validation as failed
 - If UTR is not clearly visible or labeled, mark it as not found
-- If UPI ID doesn't match "scan2ship@ybl", mark validation as failed
+- If UPI ID doesn't match "${payee}", mark validation as failed
 
 Return the response in this exact JSON format:
 {
@@ -108,7 +93,7 @@ Return the response in this exact JSON format:
   "paymentAmount": 1000.00,
   "paymentStatus": "success" or "failed" or "pending",
   "payeeName": "Payee Name" or null if not visible,
-  "upiId": "scan2ship@ybl" or null if not found,
+  "upiId": "${payee}" or null if not found,
   "validationPassed": true or false,
   "validationMessage": "Detailed validation message",
   "extractedText": "All text found in the image for debugging"
@@ -153,7 +138,6 @@ Focus on accuracy and only extract information that is clearly visible and prope
         const content = data.choices[0]?.message?.content;
 
         console.log('🔍 [API_VALIDATE_PAYMENT_SCREENSHOT] OpenAI Vision API Response:');
-        console.log('💬 Content:', content);
         console.log('📊 Usage:', data.usage);
 
         if (!content) {
@@ -165,7 +149,6 @@ Focus on accuracy and only extract information that is clearly visible and prope
         const validationResult = extractJSONFromResponse(cleanedContent);
         
         console.log('✅ [API_VALIDATE_PAYMENT_SCREENSHOT] Successfully parsed validation result');
-        console.log('📊 [API_VALIDATE_PAYMENT_SCREENSHOT] Parsed Validation Result:', JSON.stringify(validationResult, null, 2));
 
         // Validate the parsed data structure
         const requiredFields = ['utrNumber', 'paymentAmount', 'paymentStatus', 'upiId', 'validationPassed', 'validationMessage'];
@@ -183,7 +166,7 @@ Focus on accuracy and only extract information that is clearly visible and prope
         const amountMatches = extractedAmount === expectedAmount;
         const utrFound = validationResult.utrNumber && validationResult.utrNumber.trim() !== '';
         const paymentSuccessful = validationResult.paymentStatus === 'success';
-        const upiIdMatches = validationResult.upiId === 'scan2ship@ybl';
+        const upiIdMatches = validationResult.upiId === payee;
 
         // Update validation result based on our business logic
         validationResult.amountMatches = amountMatches;
@@ -195,18 +178,6 @@ Focus on accuracy and only extract information that is clearly visible and prope
         // Final validation decision
         const finalValidationPassed = amountMatches && utrFound && paymentSuccessful && upiIdMatches;
         validationResult.finalValidationPassed = finalValidationPassed;
-
-        console.log('🎯 [API_VALIDATE_PAYMENT_SCREENSHOT] Final Validation Result:', {
-          amountMatches,
-          utrFound,
-          paymentSuccessful,
-          upiIdMatches,
-          finalValidationPassed,
-          extractedAmount,
-          expectedAmount,
-          utrNumber: validationResult.utrNumber,
-          upiId: validationResult.upiId
-        });
 
         // Note: No credits deducted for payment validation - this is part of the recharge flow
         console.log('💳 [API_VALIDATE_PAYMENT_SCREENSHOT] No credits deducted - payment validation is free for recharge flow');
@@ -251,8 +222,7 @@ Focus on accuracy and only extract information that is clearly visible and prope
     }
     
     return NextResponse.json({
-      error: 'Failed to validate payment screenshot',
-      details: lastError instanceof Error ? lastError.message : 'Unknown error'
+      error: 'Failed to validate payment screenshot'
     }, { status: 500 });
 
   } catch (error) {

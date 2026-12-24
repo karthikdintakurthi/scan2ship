@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getDelhiveryApiKey } from '@/lib/pickup-location-config';
 import { prisma } from '@/lib/prisma';
+import { orderAccessScope } from '@/lib/order-access'
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 
@@ -42,9 +44,6 @@ interface DelhiveryTrackingResponse {
 
 export async function GET(request: NextRequest) {
   try {
-    console.log(`🔍 [API_TRACKING_DELHIVERY] Request received for waybill: ${request.nextUrl.searchParams.get('waybill')}`);
-    console.log(`🔍 [API_TRACKING_DELHIVERY] Authorization header: ${request.headers.get('authorization')?.substring(0, 20)}...`);
-
     // Apply security middleware
     const securityResponse = await applySecurityMiddleware(
       request,
@@ -80,80 +79,37 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Waybill number is required' }, { status: 400 });
     }
 
-    console.log(`🔍 [API_TRACKING_DELHIVERY] Tracking waybill: ${waybillNumber} for client: ${user.client.companyName || user.client.id}`);
-    console.log(`🔍 [API_TRACKING_DELHIVERY] User ID: ${user.id}, Client ID: ${user.clientId}`);
-
-    // Find the order to get the pickup location and API key
-    const order = await prisma.orders.findFirst({
+    const scope = await orderAccessScope(user);
+    const orders = await prisma.orders.findMany({
       where: {
-        OR: [
-          { delhivery_waybill_number: waybillNumber },
-          { tracking_id: waybillNumber }
-        ],
-        clientId: user.clientId
-      }
+        AND: [scope, {
+          courier_service: { equals: 'delhivery', mode: 'insensitive' },
+          OR: [{ delhivery_waybill_number: waybillNumber }, { tracking_id: waybillNumber }]
+        }]
+      },
+      select: { id: true, pickup_location: true },
+      take: 2
     });
-
-    if (!order) {
-      console.log(`❌ [API_TRACKING_DELHIVERY] Order not found for waybill: ${waybillNumber}`);
-      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    if (orders.length !== 1) {
+      return NextResponse.json({ error: 'No unique shipment match.' }, { status: 404 });
+    }
+    const [order] = orders;
+    const key = await getDelhiveryApiKey(order.pickup_location, user.clientId);
+    if (!key) {
+      return NextResponse.json({ error: 'Check Delhivery configuration for this pickup.' }, { status: 400 });
     }
 
-    console.log(`📦 [API_TRACKING_DELHIVERY] Found order: ${order.id}, pickup_location: ${order.pickup_location}`);
-
-    // Get the pickup location with API key
-    const pickupLocation = await prisma.pickup_locations.findFirst({
-      where: {
-        value: order.pickup_location,
-        clientId: user.clientId
-      }
+    const params = new URLSearchParams({ waybill: waybillNumber });
+    const delhiveryResponse = await fetch(`https://track.delhivery.com/api/v1/packages/json/?${params}`, {
+      headers: { Authorization: `Token ${key}`, Accept: 'application/json' },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(30000)
     });
-
-    if (!pickupLocation) {
-      console.log(`❌ [API_TRACKING_DELHIVERY] Pickup location not found: ${order.pickup_location} for client: ${user.clientId}`);
-      return NextResponse.json({ error: 'Pickup location not found' }, { status: 404 });
-    }
-
-    if (!pickupLocation.delhiveryApiKey) {
-      console.log(`❌ [API_TRACKING_DELHIVERY] Delhivery API key not found for pickup location: ${pickupLocation.label}`);
-      return NextResponse.json({ error: 'Delhivery API key not found for this pickup location' }, { status: 400 });
-    }
-
-    console.log(`🔑 [API_TRACKING_DELHIVERY] Using API key for pickup location: ${pickupLocation.label}`);
-
-    // Call Delhivery tracking API
-    const trackingUrl = 'https://track.delhivery.com/api/v1/packages/json';
-    const trackingParams = new URLSearchParams({
-      token: pickupLocation.delhiveryApiKey,
-      waybill: waybillNumber
-    });
-
-    console.log(`🚚 [API_TRACKING_DELHIVERY] Calling Delhivery API for waybill: ${waybillNumber}`);
-    console.log(`🚚 [API_TRACKING_DELHIVERY] API URL: ${trackingUrl}?${trackingParams.toString().replace(pickupLocation.delhiveryApiKey, '***')}`);
-
-    const delhiveryResponse = await fetch(`${trackingUrl}?${trackingParams}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      }
-    });
-
-    console.log(`🚚 [API_TRACKING_DELHIVERY] Delhivery response status: ${delhiveryResponse.status} ${delhiveryResponse.statusText}`);
-
     if (!delhiveryResponse.ok) {
-      const errorText = await delhiveryResponse.text();
-      console.error(`❌ [API_TRACKING_DELHIVERY] Delhivery API error: ${delhiveryResponse.status} ${delhiveryResponse.statusText}`);
-      console.error(`❌ [API_TRACKING_DELHIVERY] Error response: ${errorText}`);
-      return NextResponse.json({ 
-        error: `Delhivery API error: ${delhiveryResponse.status} ${delhiveryResponse.statusText}`,
-        details: errorText
-      }, { status: delhiveryResponse.status });
+      return NextResponse.json({ error: `Delhivery API error: ${delhiveryResponse.status}` }, { status: 502 });
     }
 
     const delhiveryResult: DelhiveryTrackingResponse = await delhiveryResponse.json();
 
-    console.log(`✅ [API_TRACKING_DELHIVERY] Delhivery response for waybill ${waybillNumber}:`, delhiveryResult);
 
     if (!delhiveryResult.ShipmentData || delhiveryResult.ShipmentData.length === 0) {
       return NextResponse.json({ 
@@ -161,7 +117,8 @@ export async function GET(request: NextRequest) {
       }, { status: 404 });
     }
 
-    const shipment = delhiveryResult.ShipmentData[0].Shipment;
+    const shipment = delhiveryResult.ShipmentData.find(item => String(item.Shipment?.AWB) === waybillNumber)?.Shipment;
+    if (!shipment) return NextResponse.json({ error: 'Tracking number not returned by carrier' }, { status: 404 });
     
     // Transform Delhivery response to our expected format
     const trackingData = {
@@ -176,7 +133,7 @@ export async function GET(request: NextRequest) {
       pickup_date: shipment.PickUpDate,
       delivered_date: shipment.DeliveryDate || null,
       expected_delivery_date: shipment.ExpectedDeliveryDate || null,
-      tracking_events: shipment.Scans.map(scan => ({
+      tracking_events: (shipment.Scans || []).map(scan => ({
         status: scan.ScanDetail.Scan,
         status_description: scan.ScanDetail.Instructions,
         location: scan.ScanDetail.ScannedLocation,
@@ -189,7 +146,7 @@ export async function GET(request: NextRequest) {
     // Note: tracking_status field is temporarily disabled until migration is applied to production
     try {
       await prisma.orders.update({
-        where: { id: order.id },
+        where: { ...scope, id: order.id },
         data: {
           updated_at: new Date()
         }
@@ -208,14 +165,8 @@ export async function GET(request: NextRequest) {
     securityHeaders(response);
     return response;
 
-  } catch (error) {
-    console.error('❌ [API_TRACKING_DELHIVERY] Error:', error);
-    
-    const response = NextResponse.json({ 
-      error: 'Internal server error',
-      details: error instanceof Error ? error.message : 'Unknown error'
-    }, { status: 500 });
-
+  } catch {
+    const response = NextResponse.json({ error: 'Unable to load shipment tracking.' }, { status: 500 });
     securityHeaders(response);
     return response;
   }

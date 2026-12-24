@@ -147,6 +147,7 @@ export default function CrossAppMappingsPage() {
     try {
       const response = await fetch(`/api/admin/cross-app-mappings/${id}`, {
         method: 'DELETE',
+        headers: { Authorization: `Bearer ${localStorage.getItem('authToken')}` },
       });
 
       if (response.ok) {
@@ -181,6 +182,7 @@ export default function CrossAppMappingsPage() {
       const response = await fetch('/api/catalog', {
         method: 'POST',
         headers: {
+          Authorization: `Bearer ${localStorage.getItem('authToken')}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({

@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.READ],
       requireActiveUser: true,
       requireActiveClient: true
@@ -109,7 +109,7 @@ export async function GET(request: NextRequest) {
           id: location.id,
           value: location.value,
           label: location.label,
-          delhiveryApiKey: location.delhiveryApiKey
+          delhiveryApiKey: location.delhiveryApiKey ? 'configured' : null
         })),
         // Include courier services
         courierServices: client.courier_services.map((service: any) => ({

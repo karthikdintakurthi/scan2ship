@@ -1,3 +1,4 @@
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import jwt from 'jsonwebtoken';
@@ -42,6 +43,8 @@ async function getAuthenticatedAdmin(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
     console.log('🧪 [TEST_ADMIN] Testing admin authentication...');
     

@@ -3,6 +3,7 @@
  * Uses database for rate limiting to prevent bypass on server restart
  */
 
+import { verify } from 'jsonwebtoken';
 import { prisma } from './prisma';
 import { NextRequest } from 'next/server';
 
@@ -25,26 +26,28 @@ interface RateLimitResult {
  * Get client identifier for rate limiting
  */
 function getClientIdentifier(request: NextRequest): string {
-  // Try to get user ID from JWT token first
-  const authHeader = request.headers.get('authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
+  const header = request.headers.get('authorization');
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : request.cookies.get('auth-token')?.value;
+  if (token && process.env.JWT_SECRET) {
     try {
-      const token = authHeader.substring(7);
-      // Simple token check without full JWT verification
-      if (token.length > 10) {
-        return `user:${token.substring(0, 8)}`;
+      const claims = verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+      if (typeof claims !== 'string' && typeof claims.userId === 'string' && claims.userId) {
+        return `user:${claims.userId}`;
       }
-    } catch (error) {
-      // Fall back to IP address
+    } catch {
+      // Invalid credentials share the anonymous bucket.
     }
   }
-  
-  // Fall back to IP address
-  const forwarded = request.headers.get('x-forwarded-for');
-  const realIp = request.headers.get('x-real-ip');
-  const ip = forwarded || realIp || 'unknown';
-  
-  return `ip:${ip}`;
+  const ip = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0].trim();
+  return `ip:${ip || 'unknown'}`;
+}
+
+function rateLimitKey(request: NextRequest, type: keyof typeof rateLimitConfig) {
+  const identifier = getClientIdentifier(request);
+  // Keep regular authenticated API traffic on different endpoints independent.
+  return type === 'api' && identifier.startsWith('user:')
+    ? `${type}:${identifier}:${request.nextUrl.pathname}`
+    : `${type}:${identifier}`;
 }
 
 /**
@@ -74,91 +77,33 @@ export async function rateLimit(
 ): Promise<RateLimitResult> {
   const config = rateLimitConfig[type];
   const now = new Date();
-  const windowStart = new Date(now.getTime() - config.windowMs);
-  
+
   // Get client identifier
-  const clientId = getClientIdentifier(request);
-  const key = `${type}:${clientId}`;
-  
+  const key = rateLimitKey(request, type);
+
   try {
     // Clean up expired entries periodically (10% chance)
     if (Math.random() < 0.1) {
       await cleanupExpiredEntries();
     }
-    
-    // Get current rate limit data
-    const existing = await prisma.rate_limits.findFirst({
-      where: { key }
+
+    // An expired row must not carry its count into the next window. The upsert
+    // increments atomically even when several requests arrive at the same time.
+    await prisma.rate_limits.deleteMany({ where: { key, expiresAt: { lte: now } } });
+    const entry = await prisma.rate_limits.upsert({
+      where: { key },
+      create: {
+        id: crypto.randomUUID(), key, count: 1, windowStart: now,
+        expiresAt: new Date(now.getTime() + config.windowMs), updatedAt: now
+      },
+      update: { count: { increment: 1 }, updatedAt: now }
     });
-    
-    if (!existing) {
-      // Create new entry
-      await prisma.rate_limits.create({
-        data: {
-          id: `rate_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          key,
-          count: 1,
-          windowStart,
-          expiresAt: new Date(now.getTime() + config.windowMs),
-          updatedAt: new Date()
-        }
-      });
-      
-      return { 
-        allowed: true, 
-        remaining: config.maxRequests - 1,
-        resetTime: now.getTime() + config.windowMs
-      };
+    const resetTime = entry.expiresAt.getTime();
+    if (entry.count > config.maxRequests) {
+      const seconds = Math.ceil((resetTime - now.getTime()) / 1000);
+      return { allowed: false, message: `Too many requests. Please try again in ${seconds} seconds.`, remaining: 0, resetTime };
     }
-    
-    // Check if window has expired
-    if (existing.windowStart < windowStart) {
-      // Reset window
-      await prisma.rate_limits.update({
-        where: { id: existing.id },
-        data: {
-          count: 1,
-          windowStart,
-          expiresAt: new Date(now.getTime() + config.windowMs),
-          updatedAt: new Date()
-        }
-      });
-      
-      return { 
-        allowed: true, 
-        remaining: config.maxRequests - 1,
-        resetTime: now.getTime() + config.windowMs
-      };
-    }
-    
-    // Check if limit exceeded
-    if (existing.count >= config.maxRequests) {
-      const resetTime = existing.expiresAt.getTime();
-      const timeUntilReset = Math.ceil((resetTime - now.getTime()) / 1000);
-      
-      return {
-        allowed: false,
-        message: `Too many requests. Please try again in ${timeUntilReset} seconds.`,
-        remaining: 0,
-        resetTime
-      };
-    }
-    
-    // Increment count
-    await prisma.rate_limits.update({
-      where: { id: existing.id },
-      data: {
-        count: existing.count + 1,
-        updatedAt: new Date()
-      }
-    });
-    
-    return { 
-      allowed: true, 
-      remaining: config.maxRequests - existing.count - 1,
-      resetTime: existing.expiresAt.getTime()
-    };
-    
+    return { allowed: true, remaining: config.maxRequests - entry.count, resetTime };
   } catch (error) {
     console.error('❌ Rate limiting error:', error);
     // Fail open - allow request if rate limiting fails
@@ -174,14 +119,13 @@ export async function getRateLimitStatus(
   type: keyof typeof rateLimitConfig = 'api'
 ): Promise<{ count: number; limit: number; remaining: number; resetTime: number }> {
   const config = rateLimitConfig[type];
-  const clientId = getClientIdentifier(request);
-  const key = `${type}:${clientId}`;
-  
+  const key = rateLimitKey(request, type);
+
   try {
     const existing = await prisma.rate_limits.findFirst({
       where: { key }
     });
-    
+
     if (!existing) {
       return {
         count: 0,
@@ -190,11 +134,10 @@ export async function getRateLimitStatus(
         resetTime: Date.now() + config.windowMs
       };
     }
-    
+
     const now = new Date();
-    const windowStart = new Date(now.getTime() - config.windowMs);
-    
-    if (existing.windowStart < windowStart) {
+
+    if (existing.expiresAt <= now) {
       return {
         count: 0,
         limit: config.maxRequests,
@@ -202,7 +145,7 @@ export async function getRateLimitStatus(
         resetTime: now.getTime() + config.windowMs
       };
     }
-    
+
     return {
       count: existing.count,
       limit: config.maxRequests,
@@ -229,19 +172,20 @@ export async function resetRateLimit(
 ): Promise<boolean> {
   try {
     const whereClause: any = {};
-    
+
     if (type) {
-      whereClause.key = `${type}:${clientId}`;
+      const key = `${type}:${clientId}`;
+      whereClause.OR = [{ key }, { key: { startsWith: key + ':' } }];
     } else {
       whereClause.key = {
         contains: clientId
       };
     }
-    
+
     await prisma.rate_limits.deleteMany({
       where: whereClause
     });
-    
+
     return true;
   } catch (error) {
     console.error('❌ Error resetting rate limit:', error);

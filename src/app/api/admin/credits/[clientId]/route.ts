@@ -24,7 +24,7 @@ export async function GET(
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.SUPER_ADMIN,
       requiredPermissions: [PermissionLevel.READ],
       requireActiveUser: true,
       requireActiveClient: true
@@ -88,7 +88,7 @@ export async function POST(
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.WRITE],
       requireActiveUser: true,
       requireActiveClient: true
@@ -103,14 +103,14 @@ export async function POST(
     const body = await request.json();
     const { amount, description } = body;
 
-    if (!amount || amount <= 0) {
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 2147483647) {
       return NextResponse.json(
         { error: 'Invalid amount' },
         { status: 400 }
       );
     }
 
-    if (!description) {
+    if (typeof description !== 'string' || !description.trim()) {
       return NextResponse.json(
         { error: 'Description is required' },
         { status: 400 }
@@ -130,7 +130,7 @@ export async function POST(
       clientId,
       amount,
       description,
-      authResult.user.id, // Use user ID from authResult
+      authResult.user!.id, // Use user ID from authResult
       client.companyName
     );
     
@@ -168,7 +168,7 @@ export async function PUT(
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.WRITE],
       requireActiveUser: true,
       requireActiveClient: true
@@ -183,14 +183,14 @@ export async function PUT(
     const body = await request.json();
     const { newBalance, description } = body;
 
-    if (newBalance === undefined || newBalance < 0) {
+    if (!Number.isSafeInteger(newBalance) || newBalance < 0 || newBalance > 2147483647) {
       return NextResponse.json(
         { error: 'Invalid balance' },
         { status: 400 }
       );
     }
 
-    if (!description) {
+    if (typeof description !== 'string' || !description.trim()) {
       return NextResponse.json(
         { error: 'Description is required' },
         { status: 400 }
@@ -210,7 +210,7 @@ export async function PUT(
       clientId,
       newBalance,
       description,
-      authResult.user.id, // Use user ID from authResult
+      authResult.user!.id, // Use user ID from authResult
       client.companyName
     );
     

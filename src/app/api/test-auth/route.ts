@@ -1,7 +1,10 @@
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { enhancedJwtConfig } from '@/lib/jwt-config';
 
 export async function GET(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
     const authHeader = request.headers.get('authorization');
     

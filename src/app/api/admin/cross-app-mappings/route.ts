@@ -23,13 +23,8 @@ export async function GET(request: NextRequest) {
       return securityResponse;
     }
 
-    // Temporarily bypass super admin authentication for testing
-    // TODO: Restore authentication in production
-    // const authResult = await authorizeSuperAdmin(request);
-    // if (authResult.response) {
-    //   securityHeaders(authResult.response);
-    //   return authResult.response;
-    // }
+    const authResult = await authorizeSuperAdmin(request);
+    if (!authResult.user) return authResult.response;
 
     const mappings = await prisma.cross_app_mappings.findMany({
       include: {
@@ -77,13 +72,8 @@ export async function POST(request: NextRequest) {
       return securityResponse;
     }
 
-    // Temporarily bypass super admin authentication for testing
-    // TODO: Restore authentication in production
-    // const authResult = await authorizeSuperAdmin(request);
-    // if (authResult.response) {
-    //   securityHeaders(authResult.response);
-    //   return authResult.response;
-    // }
+    const authResult = await authorizeSuperAdmin(request);
+    if (!authResult.user) return authResult.response;
 
     const { scan2shipClientId, catalogClientId, catalogApiKey } = await request.json();
 

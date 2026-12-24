@@ -1,3 +1,4 @@
+import { validAssignments } from '@/lib/user-assignments';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -5,7 +6,7 @@ import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware'
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     // Apply security middleware
@@ -34,10 +35,10 @@ export async function GET(
     }
 
     const user = authResult.user!;
-    const userId = params.id;
+    const userId = (await params).id;
 
     // Check if user can access this user's data
-    if (user.role !== 'master_admin' && user.id !== userId && user.clientId !== user.clientId) {
+    if (user.role !== 'master_admin' && user.id !== userId && ![UserRole.CLIENT_ADMIN, UserRole.SUPER_ADMIN].includes(user.role)) {
       const response = NextResponse.json(
         { error: 'Insufficient permissions to view this user' },
         { status: 403 }
@@ -48,7 +49,7 @@ export async function GET(
 
     // Get user with all related data
     const userData = await prisma.users.findUnique({
-      where: { id: userId },
+      where: { id: userId, ...(user.role !== UserRole.MASTER_ADMIN && { clientId: user.clientId }) },
       select: {
         id: true,
         email: true,
@@ -125,7 +126,7 @@ export async function GET(
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     // Apply security middleware
@@ -154,7 +155,7 @@ export async function PUT(
     }
 
     const user = authResult.user!;
-    const userId = params.id;
+    const userId = (await params).id;
 
     // Check if user can edit this user
     if (user.role !== 'master_admin' && user.id !== userId) {
@@ -188,6 +189,16 @@ export async function PUT(
       return response;
     }
 
+    if (!Object.values(UserRole).includes(role) ||
+        (user.role !== UserRole.MASTER_ADMIN && (role !== user.role || (clientId && clientId !== user.clientId)))) {
+      return NextResponse.json({ error: 'Cannot change role or client' }, { status: 403 });
+    }
+    const targetClient = user.role === UserRole.MASTER_ADMIN
+      ? clientId || (await prisma.users.findUnique({ where: { id: userId }, select: { clientId: true } }))?.clientId
+      : user.clientId;
+    if (typeof targetClient !== 'string' || !await validAssignments(targetClient, subGroupIds, pickupLocationIds)) {
+      return NextResponse.json({ error: 'Invalid group or pickup for this client' }, { status: 400 });
+    }
     // Check if email is already taken by another user
     const existingUser = await prisma.users.findFirst({
       where: {
@@ -230,7 +241,8 @@ export async function PUT(
     }
 
     const updatedUser = await prisma.users.update({
-      where: { id: userId },
+      where: { id: userId, ...(user.role !== UserRole.MASTER_ADMIN && { clientId: user.clientId, role: user.role }) },
+      omit: { password: true },
       data: updateData
     });
 

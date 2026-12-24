@@ -14,25 +14,24 @@ export default function TrackingStatusLabel({
   className = '', 
   orderId, 
   trackingId, 
-  apiKey, 
   onStatusUpdate 
 }: TrackingStatusLabelProps) {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleRefresh = async () => {
-    if (!orderId || !trackingId || !apiKey || isRefreshing) return;
+    if (!orderId || !trackingId || isRefreshing) return;
     
     setIsRefreshing(true);
     try {
       const response = await fetch('/api/tracking/update-single', {
         method: 'POST',
         headers: {
+          'Authorization': `Bearer ${localStorage.getItem('authToken')}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           orderId,
-          trackingId,
-          apiKey
+          trackingId
         })
       });
 
@@ -108,7 +107,7 @@ export default function TrackingStatusLabel({
   const config = getStatusConfig(status);
 
   // If we have refresh capabilities, show a button with refresh option
-  if (orderId && trackingId && apiKey) {
+  if (orderId && trackingId) {
     return (
       <div className={`inline-flex items-center ${className}`}>
         <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${config.bgColor} ${config.textColor}`}>

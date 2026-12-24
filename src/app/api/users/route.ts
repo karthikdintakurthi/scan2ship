@@ -1,3 +1,4 @@
+import { validAssignments } from '@/lib/user-assignments';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -276,6 +277,9 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
+    if (typeof user.clientId !== 'string' || !await validAssignments(user.clientId, subGroupIds, pickupLocationIds)) {
+      return NextResponse.json({ error: 'Invalid group or pickup for this client' }, { status: 400 });
+    }
     // Hash password if provided
     let hashedPassword = null;
     if (password) {
@@ -324,6 +328,7 @@ export async function POST(request: NextRequest) {
     // Fetch the created user with relations
     const createdUser = await prisma.users.findUnique({
       where: { id: newUser.id },
+      omit: { password: true },
       include: {
         userSubGroups: {
           include: {

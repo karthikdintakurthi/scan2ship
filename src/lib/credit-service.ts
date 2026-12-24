@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { ClientCreditCostsService } from './client-credit-costs-service';
 
@@ -37,25 +38,15 @@ export class CreditService {
    */
   static async getClientCredits(clientId: string): Promise<ClientCredits | null> {
     try {
-      let credits = await prisma.client_credits.findUnique({
-        where: { clientId }
+      const credits = await prisma.client_credits.findUnique({ where: { clientId } });
+      if (credits) return credits;
+
+      // Navigation, Wallet and the first credit can all initialize this account concurrently.
+      await prisma.client_credits.createMany({
+        data: [{ id: crypto.randomUUID(), clientId, updatedAt: new Date() }],
+        skipDuplicates: true
       });
-
-      // Create credits record if it doesn't exist
-      if (!credits) {
-        credits = await prisma.client_credits.create({
-          data: {
-            id: `credits-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-            clientId,
-            balance: 0,
-            totalAdded: 0,
-            totalUsed: 0,
-            updatedAt: new Date()
-          }
-        });
-      }
-
-      return credits;
+      return await prisma.client_credits.findUniqueOrThrow({ where: { clientId } });
     } catch (error) {
       console.error('Error getting client credits:', error);
       throw new Error('Failed to get client credits');
@@ -73,59 +64,32 @@ export class CreditService {
     clientName?: string
   ): Promise<ClientCredits> {
     try {
-      const result = await prisma.$transaction(async (tx) => {
-        // Get or create client credits
-        let credits = await tx.client_credits.findUnique({
-          where: { clientId }
-        });
-
-        if (!credits) {
-          credits = await tx.client_credits.create({
-            data: {
-              id: `credits-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-              clientId,
-              balance: 0,
-              totalAdded: 0,
-              totalUsed: 0,
-              updatedAt: new Date()
-            }
-          });
-        }
-
-        // Update credits
-        const updatedCredits = await tx.client_credits.update({
-          where: { clientId },
-          data: {
-            balance: credits.balance + amount,
-            totalAdded: credits.totalAdded + amount,
-            updatedAt: new Date()
-          }
-        });
-
-        // Create transaction record
-        await tx.credit_transactions.create({
-          data: {
-            id: `txn-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-            clientId,
-            clientName: clientName || 'Unknown Client',
-            userId,
-            type: 'ADD',
-            amount,
-            balance: updatedCredits.balance,
-            description,
-            feature: 'MANUAL',
-            createdAt: new Date()
-          }
-        });
-
-        return updatedCredits;
-      });
-
-      return result;
+      return await prisma.$transaction(tx => this.postCredit(tx, {
+        clientId, amount, description, userId, clientName: clientName || 'Unknown Client'
+      }));
     } catch (error) {
       console.error('Error adding credits:', error);
       throw new Error('Failed to add credits');
     }
+  }
+
+  // Callers can include a recharge decision in the same transaction as the credit.
+  static async postCredit(tx: Prisma.TransactionClient, entry: {
+    clientId: string; clientName: string; amount: number; description: string;
+    userId?: string; utrNumber?: string
+  }) {
+    const { clientId, amount } = entry;
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid credit amount');
+    const updatedAt = new Date();
+    const credits = await tx.client_credits.upsert({
+      where: { clientId },
+      create: { id: crypto.randomUUID(), clientId, balance: amount, totalAdded: amount, updatedAt },
+      update: { balance: { increment: amount }, totalAdded: { increment: amount }, updatedAt }
+    });
+    await tx.credit_transactions.create({
+      data: { ...entry, id: crypto.randomUUID(), type: 'ADD', feature: 'MANUAL', balance: credits.balance }
+    });
+    return credits;
   }
 
   /**
@@ -140,27 +104,15 @@ export class CreditService {
     orderId?: number,
     clientName?: string
   ): Promise<ClientCredits> {
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Invalid credit cost');
     try {
       const result = await prisma.$transaction(async (tx) => {
-        // Get client credits
-        const credits = await tx.client_credits.findUnique({
-          where: { clientId }
-        });
-
-        if (!credits) {
-          throw new Error('Client credits not found');
-        }
-
-        if (credits.balance < amount) {
-          throw new Error('Insufficient credits');
-        }
-
-        // Update credits
+        // Concurrent approvals and deductions must not overwrite one another.
         const updatedCredits = await tx.client_credits.update({
-          where: { clientId },
+          where: { clientId, balance: { gte: amount } },
           data: {
-            balance: credits.balance - amount,
-            totalUsed: credits.totalUsed + amount,
+            balance: { decrement: amount },
+            totalUsed: { increment: amount },
             updatedAt: new Date()
           }
         });
@@ -248,7 +200,7 @@ export class CreditService {
 
         // Update credits
         const updatedCredits = await tx.client_credits.update({
-          where: { clientId },
+          where: { clientId, balance: credits.balance, totalAdded: credits.totalAdded, totalUsed: credits.totalUsed },
           data: {
             balance: newBalance,
             totalAdded: credits.totalAdded + (difference > 0 ? difference : 0),
@@ -379,7 +331,10 @@ export class CreditService {
         let orderRef = 'Manual Transaction';
         
         // For recharge history, group by transaction type for better organization
-        if (transaction.type === 'ADD') {
+        if (transaction.type === 'ADD' && transaction.utrNumber) {
+          orderId = 'credit_recharge';
+          orderRef = 'Approved UPI Recharge';
+        } else if (transaction.type === 'ADD') {
           orderId = 'admin_recharge';
           orderRef = 'Admin Credit Addition';
         } else if (transaction.type === 'RESET') {

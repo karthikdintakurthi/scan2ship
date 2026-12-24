@@ -72,6 +72,7 @@ export async function GET(request: NextRequest) {
     // Get pickup locations based on user role and client filter
     const pickupLocations = await prisma.pickup_locations.findMany({
       where: whereClause,
+      omit: { delhiveryApiKey: true },
       orderBy: {
         label: 'asc'
       }

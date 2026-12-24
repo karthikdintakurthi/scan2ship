@@ -1,14 +1,17 @@
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCatalogApiKey } from '@/lib/cross-app-auth';
 
 export async function POST(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.CHILD_USER });
+  if (!access.user) return access.response;
   try {
     console.log('🔍 [CATALOG_SIMPLE] Starting request');
     
     const { action, data } = await request.json();
     console.log('🔍 [CATALOG_SIMPLE] Action:', action, 'Data:', data);
     
-    const clientId = 'master-client-1756272680179';
+    const clientId = access.user.clientId;
     const catalogAuth = await getCatalogApiKey(clientId);
     
     if (!catalogAuth) {

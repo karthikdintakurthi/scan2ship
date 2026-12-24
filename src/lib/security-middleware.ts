@@ -30,32 +30,6 @@ export async function rateLimit(
 }
 
 /**
- * Get client identifier for rate limiting
- */
-function getClientIdentifier(request: NextRequest): string {
-  // Try to get user ID from JWT token first
-  const authHeader = request.headers.get('authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.substring(7);
-      // Simple token check without full JWT verification
-      if (token.length > 10) {
-        return `user:${token.substring(0, 8)}`;
-      }
-    } catch (error) {
-      // Fall back to IP address
-    }
-  }
-  
-  // Fall back to IP address
-  const forwarded = request.headers.get('x-forwarded-for');
-  const realIp = request.headers.get('x-real-ip');
-  const ip = forwarded || realIp || 'unknown';
-  
-  return `ip:${ip}`;
-}
-
-/**
  * CORS configuration
  */
 export const corsConfig = {

@@ -1,5 +1,9 @@
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
+import type { NextRequest } from 'next/server';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
     const envVars = {
       CATALOG_APP_URL: process.env.CATALOG_APP_URL,

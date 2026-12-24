@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { RechargeQueue } from '@/components/RechargeRequests';
 import { authenticatedGet } from '@/lib/api-client';
 
 interface ClientCredits {
@@ -66,6 +67,7 @@ interface OrderTransaction {
 export default function AdminCreditsPage() {
   const { currentUser } = useAuth();
   const router = useRouter();
+  const [revision, setRevision] = useState(0);
   const [clients, setClients] = useState<Client[]>([]);
   const [summary, setSummary] = useState<CreditsSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -96,7 +98,7 @@ export default function AdminCreditsPage() {
 
   // Check if user is admin or master admin
   useEffect(() => {
-    if (currentUser && currentUser.role !== 'admin' && currentUser.role !== 'master_admin') {
+    if (currentUser && currentUser.role !== 'super_admin' && currentUser.role !== 'master_admin') {
       router.push('/');
     }
   }, [currentUser, router]);
@@ -130,10 +132,10 @@ export default function AdminCreditsPage() {
       }
     };
 
-    if (currentUser && (currentUser.role === 'admin' || currentUser.role === 'master_admin')) {
+    if (currentUser && (currentUser.role === 'super_admin' || currentUser.role === 'master_admin')) {
       fetchClientsWithCredits();
     }
-  }, [currentUser, router]);
+  }, [currentUser, router, revision]);
 
   // Filter and sort clients
   const filteredAndSortedClients = clients
@@ -346,7 +348,7 @@ export default function AdminCreditsPage() {
   }
 
   // Redirect if not admin or master admin
-  if (currentUser.role !== 'admin' && currentUser.role !== 'master_admin') {
+  if (currentUser.role !== 'super_admin' && currentUser.role !== 'master_admin') {
     return null;
   }
 
@@ -441,6 +443,8 @@ export default function AdminCreditsPage() {
           </div>
         </div>
       </div>
+
+      <RechargeQueue reviewerId={currentUser.id} onReviewed={() => setRevision(v => v + 1)} />
 
       {/* Summary Cards */}
       {summary && (
@@ -670,7 +674,7 @@ export default function AdminCreditsPage() {
 
                         {/* Credit Management Actions */}
                         <div className="flex flex-col space-y-2">
-                          <div className="flex space-x-2">
+                          {currentUser.role === 'master_admin' && <div className="flex space-x-2">
                             <button
                               onClick={() => openCreditModal({
                                 type: 'add',
@@ -699,7 +703,7 @@ export default function AdminCreditsPage() {
                               </svg>
                               Reset Balance
                             </button>
-                          </div>
+                          </div>}
                           <button
                             onClick={() => openHistoryModal(client.id, client.companyName)}
                             className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"

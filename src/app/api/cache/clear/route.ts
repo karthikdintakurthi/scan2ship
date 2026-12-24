@@ -1,6 +1,9 @@
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
     console.log('🧹 [CACHE_CLEAR] Clearing cache for all clients...');
     
@@ -39,6 +42,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   return NextResponse.json({
     message: 'Cache clear endpoint - use POST to clear cache',
     timestamp: Date.now()

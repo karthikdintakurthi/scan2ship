@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 
-const prisma = new PrismaClient();
 
 export async function GET(request: NextRequest) {
   try {
@@ -22,7 +21,7 @@ export async function GET(request: NextRequest) {
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.READ],
       requireActiveUser: true,
       requireActiveClient: true
@@ -49,6 +48,7 @@ export async function GET(request: NextRequest) {
     const [users, total] = await Promise.all([
       prisma.users.findMany({
         where: whereClause,
+        omit: { password: true },
         include: {
           clients: {
             select: {
@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.WRITE],
       requireActiveUser: true,
       requireActiveClient: true
@@ -121,6 +121,9 @@ export async function POST(request: NextRequest) {
       clientId: userData.clientId 
     });
 
+    if (![UserRole.CHILD_USER, UserRole.USER, UserRole.CLIENT_ADMIN, UserRole.SUPER_ADMIN].includes(userData.role)) {
+      return NextResponse.json({ error: 'Invalid role' }, { status: 400 });
+    }
     const requiredFields = ['name', 'email', 'password', 'role', 'clientId'];
     
     for (const field of requiredFields) {
@@ -197,7 +200,7 @@ export async function POST(request: NextRequest) {
     }, { status: 201 });
   } catch (error) {
     console.error('❌ [API_ADMIN_USERS_POST] Error creating user:', error);
-    console.error('❌ [API_ADMIN_USERS_POST] Error stack:', error.stack);
+    console.error('❌ [API_ADMIN_USERS_POST] Error stack:', error instanceof Error ? error.stack : undefined);
     return NextResponse.json({ error: 'Failed to create user' }, { status: 500 });
   }
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
+import { orderAccessWhere } from '@/lib/order-access'
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
 import jwt from 'jsonwebtoken'
 import { productDetailsHtml } from '@/lib/product-details'
@@ -316,7 +317,7 @@ export async function GET(
     
     // Get order details with client information and logo config
     const order = await prisma.orders.findUnique({
-      where: { id: orderId },
+      where: await orderAccessWhere(orderId, auth.user),
       include: {
         clients: {
           include: {

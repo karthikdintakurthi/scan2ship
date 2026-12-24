@@ -176,6 +176,7 @@ model clients {
   client_config         client_config[]
   client_credit_costs   client_credit_costs[]
   client_credits        client_credits?
+  credit_recharge_requests credit_recharge_requests[]
   client_order_configs  client_order_configs?
   courier_services      courier_services[]
   credit_transactions   credit_transactions[]
@@ -627,4 +628,26 @@ model dtdc_bookings {
   createdAt       DateTime      @default(now())
 
   @@unique([accountId, awb])
+}
+
+
+model credit_recharge_requests {
+  id             String   @id @default(uuid())
+  clientId       String
+  requesterId    String
+  requesterEmail String
+  transactionRef String   @unique
+  utrNumber      String
+  // Rejection releases the payment reference for a corrected submission.
+  paymentKey     String?  @unique
+  amount         Int
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+  reviewedAt     DateTime?
+  reviewerId     String?
+  reason         String?
+  clients        clients  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([clientId, createdAt])
 }

@@ -24,7 +24,7 @@ export async function GET(
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.READ],
       requireActiveUser: true,
       requireActiveClient: true
@@ -311,7 +311,7 @@ export async function PUT(
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.WRITE],
       requireActiveUser: true,
       requireActiveClient: true
@@ -326,11 +326,9 @@ export async function PUT(
     const updateData = await request.json();
 
     console.log(`📝 [API_ADMIN_CLIENT_CONFIG_PUT] Updating client configuration for client ${clientId}`);
-    console.log(`📝 [API_ADMIN_CLIENT_CONFIG_PUT] Update data:`, JSON.stringify(updateData, null, 2));
 
     // Update client basic information
     if (updateData.client) {
-      console.log(`📝 [API_ADMIN_CLIENT_CONFIG_PUT] Updating client basic info:`, updateData.client);
       try {
         await prisma.clients.update({
           where: { id: clientId },

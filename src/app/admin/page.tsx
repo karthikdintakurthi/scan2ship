@@ -326,8 +326,8 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* Master Admin Only: Client Wallet Management */}
-        {isMasterAdmin && (
+        {/* Client Wallet Management */}
+        {(isMasterAdmin || isSuperAdmin) && (
           <div className="bg-white rounded-lg shadow-lg p-6 border border-gray-200">
             <div className="flex items-center mb-4">
               <div className="w-12 h-12 bg-yellow-100 rounded-lg flex items-center justify-center">
@@ -338,7 +338,7 @@ export default function AdminDashboardPage() {
               <h3 className="text-lg font-semibold text-gray-900 ml-3">Client Wallet Management</h3>
             </div>
             <p className="text-gray-600 mb-4">
-              Manage client credit balances, add credits, reset wallets, and view transaction history.
+              Review recharge requests, check client balances, and view transaction history.
             </p>
             <Link
               href="/admin/credits"

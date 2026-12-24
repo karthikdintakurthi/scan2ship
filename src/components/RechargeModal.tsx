@@ -89,6 +89,7 @@ export default function RechargeModal({ isOpen, onClose, onSuccess }: RechargeMo
   }, [error]);
 
   const handleAmountSelect = async (amount: number) => {
+    setConfirmationDetails({ screenshot: null, validationResult: null });
     setSelectedAmount(amount);
     setPaymentDetails(prev => ({ ...prev, amount }));
     
@@ -130,7 +131,7 @@ export default function RechargeModal({ isOpen, onClose, onSuccess }: RechargeMo
       console.log('👤 Payee VPA:', process.env.NEXT_PUBLIC_UPI_ID || 'scan2ship@ybl', '(from env)');
       console.log('🏢 Payee Name: Scan2Ship (hardcoded)');
       console.log('📝 Transaction Note:', updatedDetails.transactionNote);
-      console.log('🔍 Payment Details State:', updatedDetails);
+
 
       // Generate QR code with better options
       const qrDataUrl = await QRCode.toDataURL(upiLink, {
@@ -240,7 +241,7 @@ export default function RechargeModal({ isOpen, onClose, onSuccess }: RechargeMo
       const data = await response.json();
 
       if (response.ok && data.success) {
-        console.log('✅ [RechargeModal] AI validation successful:', data.validationResult);
+
         
         // Update confirmation details with validation result
         setConfirmationDetails(prev => ({
@@ -270,6 +271,7 @@ export default function RechargeModal({ isOpen, onClose, onSuccess }: RechargeMo
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
+      setConfirmationDetails({ screenshot: null, validationResult: null });
       // Validate file type
       if (!file.type.startsWith('image/')) {
         setError('Please select an image file (PNG, JPG, JPEG)');
@@ -454,6 +456,7 @@ export default function RechargeModal({ isOpen, onClose, onSuccess }: RechargeMo
           {step === 'confirmation' && (
             <div>
               <h3 className="text-lg font-medium text-gray-900 mb-4">Payment Confirmation</h3>
+              <p className="mb-4 text-sm text-gray-700">A super admin will verify your payment before credits are added. Track your request in Wallet.</p>
               
               {/* Payment Summary */}
               <div className="bg-blue-50 rounded-lg p-4 mb-4">
@@ -603,7 +606,7 @@ export default function RechargeModal({ isOpen, onClose, onSuccess }: RechargeMo
                   {isLoading ? 'Submitting...' : 
                     !confirmationDetails.validationResult?.finalValidationPassed
                       ? 'Upload Valid Screenshot First' 
-                      : 'Submit Confirmation'
+                      : 'Submit for approval'
                   }
                 </button>
               </div>

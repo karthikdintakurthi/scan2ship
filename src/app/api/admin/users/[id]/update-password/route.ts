@@ -6,7 +6,7 @@ import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware'
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     console.log('🔐 [ADMIN_UPDATE_USER_PASSWORD] Starting request...');
@@ -38,7 +38,7 @@ export async function PUT(
 
     console.log('✅ [ADMIN_UPDATE_USER_PASSWORD] Admin authenticated:', authResult.user!.email);
 
-    const userId = params.id;
+    const userId = (await params).id;
     const { newPassword } = await request.json();
 
     if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
@@ -48,9 +48,12 @@ export async function PUT(
       );
     }
 
+    const where = { id: userId, ...(authResult.user!.role !== UserRole.MASTER_ADMIN && {
+      role: { notIn: [UserRole.MASTER_ADMIN, UserRole.SUPER_ADMIN] }
+    }) };
     // Check if user exists
     const user = await prisma.users.findUnique({
-      where: { id: userId },
+      where,
       include: {
         clients: true
       }
@@ -70,7 +73,7 @@ export async function PUT(
 
     // Update user password
     await prisma.users.update({
-      where: { id: userId },
+      where,
       data: {
         password: hashedPassword,
         updatedAt: new Date()

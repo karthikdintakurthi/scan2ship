@@ -120,7 +120,6 @@ export async function getAuthenticatedUser(request: NextRequest): Promise<Authen
     const tokenParts = token.split('.');
     if (tokenParts.length !== 3) {
       console.error('🚨 JWT ERROR: Invalid token format - expected 3 parts, got:', tokenParts.length);
-      console.error('Token preview:', token.substring(0, 20) + '...');
       return null;
     }
     
@@ -180,7 +179,6 @@ export async function getAuthenticatedUser(request: NextRequest): Promise<Authen
       }
     } catch (error) {
       console.error('🚨 JWT verification error:', error);
-      console.error('Token preview:', token.substring(0, 50) + '...');
       console.error('Token length:', token.length);
       return null;
     }
@@ -336,7 +334,10 @@ export async function authorizeUser(
     requireValidSubscription = false
   } = options;
 
-  // Get authenticated user
+  // An explicitly missing or invalid role must never fall back to ordinary access.
+  if ('requiredRole' in options && !Object.values(UserRole).includes(options.requiredRole as UserRole)) {
+    return { user: null, response: NextResponse.json({ error: 'Access denied' }, { status: 403 }) };
+  }
   const user = await getAuthenticatedUser(request);
   
   console.log('🔍 [AUTHORIZE_USER] User from getAuthenticatedUser:', user ? 'User found' : 'User not found');
@@ -419,7 +420,7 @@ export async function authorizeUser(
  */
 export async function authorizeAdmin(request: NextRequest): Promise<{ user: AuthenticatedUser; response?: NextResponse } | { user: null; response: NextResponse }> {
   return authorizeUser(request, {
-    requiredRole: UserRole.ADMIN,
+    requiredRole: UserRole.CLIENT_ADMIN,
     requiredPermissions: [PermissionLevel.ADMIN],
     requireActiveUser: true,
     requireActiveClient: true
@@ -459,12 +460,12 @@ export async function canAccessResource(
   userRole: UserRole
 ): Promise<boolean> {
   // Super admins can access everything
-  if (userRole === UserRole.SUPER_ADMIN) {
+  if (userRole === UserRole.SUPER_ADMIN || userRole === UserRole.MASTER_ADMIN) {
     return true;
   }
 
   // Admins can access resources from their client
-  if (userRole === UserRole.ADMIN) {
+  if (userRole === UserRole.CLIENT_ADMIN) {
     const user = await prisma.users.findUnique({
       where: { id: userId },
       select: { clientId: true }
@@ -475,7 +476,7 @@ export async function canAccessResource(
       select: { clientId: true }
     });
 
-    return user?.clientId === resourceOwner?.clientId;
+    return !!user && user.clientId === resourceOwner?.clientId;
   }
 
   // Regular users can only access their own resources

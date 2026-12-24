@@ -93,7 +93,6 @@ export class DelhiveryTrackingService {
         };
       }
     } catch (error) {
-      console.error('❌ [DELHIVERY_TRACKING] Error fetching tracking details:', error);
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error occurred'
@@ -109,7 +108,7 @@ export class DelhiveryTrackingService {
     const batchId = Math.random().toString(36).substring(7);
     
     console.log(`🔄 [DELHIVERY_BULK_${batchId}] Starting bulk tracking request for ${trackingIds.length} tracking IDs`);
-    console.log(`🔑 [DELHIVERY_BULK_${batchId}] API Key: ${apiKey.substring(0, 8)}...`);
+
     
     // Process in batches of 50 (Delhivery API supports up to 50 waybills per call)
     const batchSize = 50;
@@ -123,9 +122,7 @@ export class DelhiveryTrackingService {
       try {
         // Use the correct Delhivery API endpoint format for bulk requests
         const url = `${this.baseUrl}/api/v1/packages/json/?waybill=${batch.join(',')}`;
-        
-        console.log(`🌐 [DELHIVERY_BULK_${batchId}] API URL: ${url}`);
-        console.log(`📋 [DELHIVERY_BULK_${batchId}] Tracking IDs in this batch:`, batch);
+
         
         const response = await fetch(url, {
           method: 'GET',
@@ -137,16 +134,13 @@ export class DelhiveryTrackingService {
         });
         
         console.log(`📊 [DELHIVERY_BULK_${batchId}] Response status: ${response.status} ${response.statusText}`);
-        console.log(`📊 [DELHIVERY_BULK_${batchId}] Response headers:`, Object.fromEntries(response.headers.entries()));
 
         if (!response.ok) {
           const errorText = await response.text();
-          console.log(`❌ [DELHIVERY_BULK_${batchId}] API Error Response:`, errorText);
           throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
         }
 
         const data = await response.json();
-        console.log(`📄 [DELHIVERY_BULK_${batchId}] Raw API Response:`, JSON.stringify(data, null, 2));
         
         // Handle Delhivery API response format for bulk requests
         if (data && data.ShipmentData && Array.isArray(data.ShipmentData)) {
@@ -155,7 +149,6 @@ export class DelhiveryTrackingService {
           // Process each shipment result
           for (const shipmentWrapper of data.ShipmentData) {
             if (!shipmentWrapper.Shipment) {
-              console.log(`⚠️ [DELHIVERY_BULK_${batchId}] Skipping invalid shipment data:`, shipmentWrapper);
               continue;
             }
             
@@ -172,30 +165,19 @@ export class DelhiveryTrackingService {
             if (status === 'success' || status === 'Success') {
               // Check for delivery date
               if (shipment.DeliveryDate) {
-                console.log(`📦 [DELHIVERY_BULK_${batchId}] Overriding status to 'delivered' due to DeliveryDate: ${shipment.DeliveryDate}`);
                 finalStatus = 'delivered';
               }
               // Check for delivered status in instructions
               else if (shipment.Status?.Instructions && 
                       (shipment.Status.Instructions.toLowerCase().includes('delivered') || 
                        shipment.Status.Instructions.toLowerCase().includes('delivery'))) {
-                console.log(`📦 [DELHIVERY_BULK_${batchId}] Overriding status to 'delivered' due to Instructions: ${shipment.Status.Instructions}`);
                 finalStatus = 'delivered';
               }
               // Check for delivered status in status description
               else if (statusDescription && 
                       (statusDescription.toLowerCase().includes('delivered') || 
                        statusDescription.toLowerCase().includes('delivery'))) {
-                console.log(`📦 [DELHIVERY_BULK_${batchId}] Overriding status to 'delivered' due to StatusDescription: ${statusDescription}`);
                 finalStatus = 'delivered';
-              }
-              else {
-                console.log(`📦 [DELHIVERY_BULK_${batchId}] Status remains 'in_transit' for success status - no delivery indicators found`);
-                console.log(`📦 [DELHIVERY_BULK_${batchId}] Debug info:`, {
-                  deliveryDate: shipment.DeliveryDate,
-                  instructions: shipment.Status?.Instructions,
-                  statusDescription: statusDescription
-                });
               }
             }
             
@@ -213,13 +195,6 @@ export class DelhiveryTrackingService {
               }
             };
             
-            console.log(`✅ [DELHIVERY_BULK_${batchId}] Processed tracking result:`, {
-              trackingId: processedResult.data.tracking_id,
-              originalStatus: status,
-              finalStatus: finalStatus,
-              statusDescription: statusDescription
-            });
-            
             results.push(processedResult);
           }
         } else {
@@ -233,32 +208,24 @@ export class DelhiveryTrackingService {
           });
           
           // If bulk request fails, add error for each tracking ID
-          batch.forEach(trackingId => {
+          batch.forEach(() => {
             const errorResult = {
               success: false,
               error: data?.error || data?.message || 'No ShipmentData found in response'
             };
-            console.log(`❌ [DELHIVERY_BULK_${batchId}] Error for ${trackingId}:`, errorResult.error);
             results.push(errorResult);
           });
         }
         
         console.log(`✅ [DELHIVERY_BULK_${batchId}] Batch ${batchNumber}/${totalBatches} completed with ${results.length} total results so far`);
       } catch (error) {
-        console.error(`❌ [DELHIVERY_BULK_${batchId}] Error in bulk tracking request for batch ${batchNumber}:`, {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          stack: error instanceof Error ? error.stack : undefined,
-          batchSize: batch.length,
-          trackingIds: batch
-        });
         
         // Add error for each tracking ID in this batch
-        batch.forEach(trackingId => {
+        batch.forEach(() => {
           const errorResult = {
             success: false,
             error: error instanceof Error ? error.message : 'Unknown error occurred'
           };
-          console.log(`❌ [DELHIVERY_BULK_${batchId}] Error for ${trackingId}:`, errorResult.error);
           results.push(errorResult);
         });
       }
@@ -284,7 +251,6 @@ export class DelhiveryTrackingService {
   mapStatusToInternal(delhiveryStatus: string): string {
     const lowerStatus = delhiveryStatus.toLowerCase();
     
-    console.log(`🔄 [STATUS_MAPPING] Mapping Delhivery status: "${delhiveryStatus}" → "${lowerStatus}"`);
     
     // Only 3 specific statuses, everything else is In Transit
     if (lowerStatus === 'delivered') {

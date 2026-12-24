@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ShopifyApiService } from '@/lib/shopify-api';
+import { timingSafeEqual } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 
-// Get API credentials from environment variables
-const SHOP_NAME = process.env.SHOPIFY_SHOP_NAME || 'www.vanithafashionjewelry.com';
-const ADMIN_ACCESS_TOKEN = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN;
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2023-10';
 
 // Utility function to update Shopify order
-async function updateShopifyTracking(orderId: string, trackingNumber: string, trackingUrl: string) {
-  const shopifyDomain = `https://${SHOP_NAME}.myshopify.com`;
+async function updateShopifyTracking(orderId: string, trackingNumber: string, shop: { shopDomain: string; accessToken: string }) {
+  const shopifyDomain = `https://${shop.shopDomain}`;
+  const trackingUrl = `https://www.delhivery.com/track/package/${encodeURIComponent(trackingNumber)}`;
   const headers = {
-    'X-Shopify-Access-Token': ADMIN_ACCESS_TOKEN || '',
+    'X-Shopify-Access-Token': shop.accessToken,
     'Content-Type': 'application/json',
   };
 
@@ -20,7 +18,7 @@ async function updateShopifyTracking(orderId: string, trackingNumber: string, tr
 
     // 1. Get the fulfillment order ID
     const getFulfillmentOrdersUrl = `${shopifyDomain}/admin/api/${API_VERSION}/orders/${orderId}/fulfillment_orders.json`;
-    const getResponse = await fetch(getFulfillmentOrdersUrl, { headers });
+    const getResponse = await fetch(getFulfillmentOrdersUrl, { headers, redirect: 'error' });
 
     if (!getResponse.ok) {
       const errorText = await getResponse.text();
@@ -55,7 +53,7 @@ async function updateShopifyTracking(orderId: string, trackingNumber: string, tr
     };
 
     const postResponse = await fetch(createFulfillmentUrl, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers,
       body: JSON.stringify(payload)
     });
@@ -76,64 +74,56 @@ async function updateShopifyTracking(orderId: string, trackingNumber: string, tr
 }
 
 export async function POST(request: NextRequest) {
+  const secret = process.env.DELHIVERY_WEBHOOK_SECRET;
+  if (!secret || secret === 'your_delhivery_webhook_secret_here') {
+    return NextResponse.json({ error: 'Webhook authentication is not configured.' }, { status: 503 });
+  }
+  const expected = Buffer.from('Bearer ' + secret);
+  const supplied = Buffer.from(request.headers.get('authorization') || '');
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    return NextResponse.json({ error: 'Unauthorized webhook' }, { status: 401 });
+  }
   try {
-    console.log('📦 [DELHIVERY_WEBHOOK] Received Delhivery webhook');
-    
-    const delhiveryPayload = await request.json();
-    console.log('📦 [DELHIVERY_WEBHOOK] Payload:', JSON.stringify(delhiveryPayload, null, 2));
-
-    // Validate the incoming payload from Delhivery
-    if (!delhiveryPayload || !delhiveryPayload.tracking_data) {
-      console.log('❌ [DELHIVERY_WEBHOOK] Invalid payload - missing tracking_data');
-      return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
+    const body = await request.json().catch(() => null);
+    const { order_id, awb, status } = body?.tracking_data ?? {};
+    const number = String(awb ?? '').trim();
+    const shopifyId = String(order_id ?? '').trim();
+    if (!/^\d+$/.test(shopifyId) || !/^\d+$/.test(number) || typeof status !== 'string') {
+      return NextResponse.json({ error: 'Invalid tracking data' }, { status: 400 });
     }
-
-    const { order_id, awb, tracking_link, status } = delhiveryPayload.tracking_data;
-
-    if (!order_id || !awb || !tracking_link) {
-      console.log('❌ [DELHIVERY_WEBHOOK] Missing required data in payload');
-      return NextResponse.json({ error: 'Missing required data in payload' }, { status: 400 });
+    if (!['shipped', 'dispatched', 'in_transit'].includes(status.toLowerCase())) {
+      return NextResponse.json({ success: true, ignored: true });
     }
-
-    console.log(`📦 [DELHIVERY_WEBHOOK] Processing tracking update for order ${order_id}, AWB: ${awb}, Status: ${status}`);
-
-    // Only update if the shipment is marked as "Shipped" or equivalent
-    if (status && (status.toLowerCase() === 'shipped' || status.toLowerCase() === 'dispatched' || status.toLowerCase() === 'in_transit')) {
-      try {
-        await updateShopifyTracking(order_id, awb, tracking_link);
-        
-        // Also update our database with the tracking information
-        await prisma.orders.updateMany({
-          where: {
-            tracking_id: awb
-          },
-          data: {
-            delhivery_api_status: 'shipped',
-            updated_at: new Date()
-          }
-        });
-
-        console.log(`✅ [DELHIVERY_WEBHOOK] Successfully updated Shopify order ${order_id}`);
-        return NextResponse.json({ 
-          success: true, 
-          message: `Updated Shopify order ${order_id} with tracking ${awb}` 
-        });
-      } catch (error) {
-        console.error(`❌ [DELHIVERY_WEBHOOK] Failed to update Shopify order ${order_id}:`, error);
-        return NextResponse.json({ 
-          success: false, 
-          error: error instanceof Error ? error.message : 'Failed to update Shopify order' 
-        }, { status: 500 });
-      }
-    } else {
-      console.log(`⚠️ [DELHIVERY_WEBHOOK] Status is not "Shipped" (${status}), no action taken`);
-      return NextResponse.json({ 
-        success: false, 
-        message: `Status is not "Shipped" (${status}), no action taken.` 
-      });
+    // Only notify a shop when both the shipment and its stored Shopify link agree.
+    const orders = await prisma.orders.findMany({
+      where: { tracking_id: number, courier_service: { equals: 'delhivery', mode: 'insensitive' } },
+      select: { id: true, clientId: true, delhivery_api_status: true, delhivery_waybill_number: true }, take: 2
+    });
+    const order = orders[0];
+    if (orders.length !== 1 || (order.delhivery_waybill_number && order.delhivery_waybill_number !== number)) {
+      return NextResponse.json({ error: 'No unique shipment match' }, { status: 404 });
     }
-  } catch (error) {
-    console.error('❌ [DELHIVERY_WEBHOOK] Webhook error:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    const linked = await prisma.shopify_orders.findFirst({
+      where: { clientId: order.clientId, scan2shipOrderId: order.id, shopifyOrderId: shopifyId },
+      select: { id: true }
+    });
+    if (!linked) return NextResponse.json({ error: 'Shopify order link not found' }, { status: 404 });
+    if (order.delhivery_api_status === 'shipped') return NextResponse.json({ success: true, ignored: true });
+    const shops = await prisma.shopify_integrations.findMany({
+      where: { clientId: order.clientId, isActive: true },
+      select: { shopDomain: true, accessToken: true }, take: 2
+    });
+    if (shops.length !== 1 || !shops[0].accessToken) {
+      return NextResponse.json({ error: 'Check the linked Shopify store.' }, { status: 409 });
+    }
+    const result = await updateShopifyTracking(shopifyId, number, shops[0]);
+    if (!result.success) return NextResponse.json({ error: 'No Shopify fulfillment available.' }, { status: 409 });
+    await prisma.orders.update({
+      where: { id: order.id, clientId: order.clientId, tracking_id: number },
+      data: { delhivery_api_status: 'shipped', updated_at: new Date() }
+    });
+    return NextResponse.json({ success: true });
+  } catch {
+    return NextResponse.json({ error: 'Could not complete shipment notification.' }, { status: 502 });
   }
 }

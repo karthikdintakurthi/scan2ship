@@ -1,7 +1,13 @@
+import { applySecurityMiddleware } from '@/lib/security-middleware';
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
 export async function POST(request: NextRequest) {
+  const blocked = await applySecurityMiddleware(request, new NextResponse(), { rateLimit: 'api' });
+  if (blocked) return blocked;
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
     console.log('🔧 [DB_FIX] Starting database schema fix...');
     

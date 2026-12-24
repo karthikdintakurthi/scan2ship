@@ -433,7 +433,6 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   console.log('🔍 [API_LOGO_GET] Starting request processing...');
   console.log('🔍 [API_LOGO_GET] Request URL:', request.url);
-  console.log('🔍 [API_LOGO_GET] Request headers:', Object.fromEntries(request.headers.entries()));
   
   try {
     // Apply security middleware
@@ -553,7 +552,6 @@ export async function GET(request: NextRequest) {
     console.error('❌ [API_LOGO_GET] Request context:', {
       url: request.url,
       method: request.method,
-      headers: Object.fromEntries(request.headers.entries())
     });
     
     return NextResponse.json({

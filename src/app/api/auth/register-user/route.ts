@@ -1,8 +1,14 @@
+import { applySecurityMiddleware } from '@/lib/security-middleware';
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 
 export async function POST(request: NextRequest) {
+  const blocked = await applySecurityMiddleware(request, new NextResponse(), { rateLimit: 'api' });
+  if (blocked) return blocked;
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
              const {
            name,
@@ -12,6 +18,9 @@ export async function POST(request: NextRequest) {
            role = 'user'
          } = await request.json();
 
+    if (![UserRole.USER, UserRole.CHILD_USER, UserRole.CLIENT_ADMIN].includes(role)) {
+      return NextResponse.json({ error: 'Invalid client role' }, { status: 400 });
+    }
     // Validate required fields
     if (!name || !email || !password || !clientId) {
       return NextResponse.json(

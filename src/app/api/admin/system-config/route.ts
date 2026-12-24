@@ -95,7 +95,7 @@ export async function GET(request: NextRequest) {
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.ADMIN],
       requireActiveUser: true,
       requireActiveClient: false  // System config should be accessible regardless of client status
@@ -191,7 +191,7 @@ export async function POST(request: NextRequest) {
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.ADMIN],
       requireActiveUser: true,
       requireActiveClient: false  // System config should be accessible regardless of client status
@@ -206,7 +206,6 @@ export async function POST(request: NextRequest) {
     const { configs } = createData;
 
     console.log('📝 [API_ADMIN_SYSTEM_CONFIG_POST] Creating/updating system configuration in database');
-    console.log('📝 [API_ADMIN_SYSTEM_CONFIG_POST] Received data:', JSON.stringify(createData, null, 2));
 
     // Create or update each configuration
     const upsertPromises = configs.map(async (config: any) => {
@@ -272,7 +271,7 @@ export async function PUT(request: NextRequest) {
 
     // Authorize admin user
     const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.ADMIN,
+      requiredRole: UserRole.MASTER_ADMIN,
       requiredPermissions: [PermissionLevel.ADMIN],
       requireActiveUser: true,
       requireActiveClient: false  // System config should be accessible regardless of client status

@@ -1,8 +1,11 @@
+import { authorizeUser, UserRole } from '@/lib/auth-middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { delhiveryTrackingService } from '@/lib/delhivery-tracking';
 
 export async function POST(request: NextRequest) {
+  const access = await authorizeUser(request, { requiredRole: UserRole.MASTER_ADMIN });
+  if (!access.user) return access.response;
   try {
     console.log('🧪 [TEST_TRACKING] Starting test tracking update...');
     

@@ -843,15 +843,16 @@ export default function OrderList() {
       console.log('📦 [DELHIVERY_UPDATE] Clean Delhivery Payload (no internal fields):', delhiveryPayload)
 
       // Call Delhivery API to update order
-      // Include pickupLocation for API key lookup only
+      // The server resolves the pickup from the authorized order.
       const apiPayload = {
         ...delhiveryPayload,
-        pickupLocation: order.pickup_location // Internal field for API key lookup
+        orderId: order.id
       }
       
       const delhiveryResponse = await fetch('/api/delhivery/update-order', {
         method: 'POST',
         headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(apiPayload),

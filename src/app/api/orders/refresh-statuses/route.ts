@@ -1,228 +1,86 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { delhiveryTrackingService } from '@/lib/delhivery-tracking';
-import { getAuthenticatedUser } from '@/lib/auth-middleware';
+import { NextRequest, NextResponse } from 'next/server'
+import { prisma } from '@/lib/prisma'
+import { delhiveryTrackingService } from '@/lib/delhivery-tracking'
+import { authorizeUser, PermissionLevel, UserRole } from '@/lib/auth-middleware'
+import { orderAccessScope } from '@/lib/order-access'
+
+type RefreshResult = {
+  orderId: number
+  trackingId: string
+  success: boolean
+  oldStatus?: string
+  newStatus?: string
+  error?: string
+}
 
 export async function POST(request: NextRequest) {
   try {
-    // Verify authentication
-    const user = await getAuthenticatedUser(request);
-    if (!user) {
-      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    const auth = await authorizeUser(request, {
+      requiredRole: UserRole.CHILD_USER, requiredPermissions: [PermissionLevel.WRITE]
+    })
+    if (!auth.user) return auth.response
+    const { orderIds } = await request.json().catch(() => null) ?? {}
+    if (!Array.isArray(orderIds) || !orderIds.length || orderIds.length > 100 ||
+        orderIds.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(orderIds).size !== orderIds.length) {
+      return NextResponse.json({ error: 'Provide 1 to 100 unique order IDs.' }, { status: 400 })
     }
 
-    const { orderIds } = await request.json();
-
-    if (!orderIds || !Array.isArray(orderIds) || orderIds.length === 0) {
-      return NextResponse.json({ 
-        error: 'Order IDs array is required and must not be empty' 
-      }, { status: 400 });
-    }
-
-    if (orderIds.length > 100) {
-      return NextResponse.json({ 
-        error: 'Cannot refresh more than 100 orders at once' 
-      }, { status: 400 });
-    }
-
-    console.log(`🔄 [MANUAL_REFRESH] Starting manual status refresh for ${orderIds.length} orders`);
-
-    // Get orders with their pickup locations and API keys
+    const scope = await orderAccessScope(auth.user)
     const orders = await prisma.orders.findMany({
-      where: {
-        id: { in: orderIds },
-        tracking_id: { not: null },
-        courier_service: 'delhivery'
-      },
-      include: {
-        clients: {
-          include: {
-            pickup_locations: {
-              select: {
-                id: true,
-                value: true,
-                label: true,
-                delhiveryApiKey: true
-              }
-            }
-          }
-        }
-      }
-    });
+      where: { ...scope, id: { in: orderIds } },
+      select: { id: true, courier_service: true, pickup_location: true, tracking_id: true, tracking_status: true }
+    })
+    if (orders.length !== orderIds.length) return NextResponse.json({ error: 'Order not found.' }, { status: 404 })
+    const eligible = orders.filter(order => order.courier_service.toLowerCase() === 'delhivery' && order.tracking_id)
+    if (!eligible.length) return NextResponse.json({ error: 'No Delhivery shipments to refresh.' }, { status: 404 })
 
-    if (orders.length === 0) {
-      return NextResponse.json({ 
-        error: 'No valid Delhivery orders found with tracking IDs' 
-      }, { status: 404 });
+    const pickups = await prisma.pickup_locations.findMany({
+      where: { clientId: auth.user.clientId }, select: { value: true, delhiveryApiKey: true }
+    })
+    const groups = new Map<string, typeof eligible>()
+    const results: RefreshResult[] = []
+    for (const order of eligible) {
+      const matches = pickups.filter(p => p.value.toLowerCase() === order.pickup_location.toLowerCase())
+      const key = matches.length === 1 && matches[0].delhiveryApiKey?.trim()
+      if (!key) {
+        results.push({ orderId: order.id, trackingId: order.tracking_id!, success: false, error: 'Check pickup configuration.' })
+        continue
+      }
+      const group = groups.get(key) ?? []
+      group.push(order)
+      groups.set(key, group)
     }
 
-    console.log(`📦 [MANUAL_REFRESH] Found ${orders.length} valid orders to refresh`);
-
-    let totalProcessed = 0;
-    let totalUpdated = 0;
-    let totalErrors = 0;
-    const results: Array<{
-      orderId: number;
-      trackingId: string;
-      success: boolean;
-      oldStatus?: string;
-      newStatus?: string;
-      error?: string;
-    }> = [];
-
-    // Group orders by API key (pickup location)
-    const ordersByApiKey = new Map<string, typeof orders>();
-    
-    for (const order of orders) {
-      const pickupLocation = order.clients.pickup_locations.find(loc => 
-        loc.delhiveryApiKey && loc.delhiveryApiKey.trim() !== ''
-      );
-      
-      if (pickupLocation) {
-        const apiKey = pickupLocation.delhiveryApiKey;
-        if (!ordersByApiKey.has(apiKey)) {
-          ordersByApiKey.set(apiKey, []);
+    for (const [key, group] of groups) {
+      const numbers = group.map(order => order.tracking_id!)
+      // The service batches requests. Carrier responses may be reordered, incomplete or duplicated.
+      const responses = await delhiveryTrackingService.getBulkTrackingDetails(numbers, key).catch(() => [])
+      for (const order of group) {
+        const trackingId = order.tracking_id!
+        const matches = responses.filter(r => r.success && String(r.data?.tracking_id) === trackingId)
+        const data = matches.length === 1 ? matches[0].data : undefined
+        const item = { orderId: order.id, trackingId }
+        if (!data || numbers.indexOf(trackingId) !== numbers.lastIndexOf(trackingId)) {
+          results.push({ ...item, success: false, error: 'No unique shipment match.' })
+          continue
         }
-        ordersByApiKey.get(apiKey)!.push(order);
+        const newStatus = delhiveryTrackingService.mapStatusToInternal(data.current_status || data.status)
+        const updated = await prisma.orders.updateMany({
+          where: { ...scope, id: order.id, tracking_id: trackingId, pickup_location: order.pickup_location, courier_service: order.courier_service },
+          data: { tracking_status: newStatus, delhivery_api_error: null, updated_at: new Date() }
+        })
+        results.push(updated.count
+          ? { ...item, success: true, oldStatus: order.tracking_status || 'null', newStatus }
+          : { ...item, success: false, error: 'Order changed. Refresh and try again.' })
       }
     }
-
-    // Process orders for each API key
-    for (const [apiKey, clientOrders] of ordersByApiKey) {
-      console.log(`🔑 [MANUAL_REFRESH] Processing ${clientOrders.length} orders with API key: ${apiKey.substring(0, 8)}...`);
-
-      try {
-        // Extract tracking IDs
-        const trackingIds = clientOrders
-          .map(order => order.tracking_id)
-          .filter((id): id is string => id !== null);
-
-        if (trackingIds.length === 0) {
-          console.log(`⚠️ [MANUAL_REFRESH] No valid tracking IDs found for this batch`);
-          continue;
-        }
-
-        // Process in batches of 50 (Delhivery API limit)
-        const batchSize = 50;
-        const batches = [];
-        for (let i = 0; i < trackingIds.length; i += batchSize) {
-          batches.push(trackingIds.slice(i, i + batchSize));
-        }
-
-        // Process each batch
-        for (let i = 0; i < batches.length; i++) {
-          const batch = trackingIds.slice(i * batchSize, (i + 1) * batchSize);
-          console.log(`📦 [MANUAL_REFRESH] Processing batch ${i + 1}/${batches.length} with ${batch.length} tracking IDs`);
-
-          // Fetch tracking details from Delhivery
-          const trackingResults = await delhiveryTrackingService.getBulkTrackingDetails(batch, apiKey);
-          
-          // Update orders based on tracking results
-          for (let j = 0; j < clientOrders.length && j < trackingResults.length; j++) {
-            const order = clientOrders[j];
-            const trackingResult = trackingResults[j];
-
-            totalProcessed++;
-
-            if (trackingResult.success && trackingResult.data) {
-              const rawStatus = trackingResult.data.current_status || trackingResult.data.status;
-              const newStatus = delhiveryTrackingService.mapStatusToInternal(rawStatus);
-              const oldStatus = order.tracking_status;
-
-              // Always update regardless of status change (manual refresh)
-              console.log(`📝 [MANUAL_REFRESH] Updating order ${order.id}: ${oldStatus || 'null'} → ${newStatus}`);
-              
-              await prisma.orders.update({
-                where: { id: order.id },
-                data: {
-                  tracking_status: newStatus,
-                  delhivery_api_error: null,
-                  updated_at: new Date()
-                }
-              });
-
-              totalUpdated++;
-              results.push({
-                orderId: order.id,
-                trackingId: order.tracking_id!,
-                success: true,
-                oldStatus: oldStatus || 'null',
-                newStatus: newStatus
-              });
-
-              console.log(`✅ [MANUAL_REFRESH] Successfully updated order ${order.id}`);
-            } else {
-              console.error(`❌ [MANUAL_REFRESH] Failed to get tracking for order ${order.id}:`, {
-                error: trackingResult.error,
-                trackingId: order.tracking_id
-              });
-              
-              // Update order with error status
-              await prisma.orders.update({
-                where: { id: order.id },
-                data: {
-                  delhivery_api_error: trackingResult.error || 'Unknown error',
-                  updated_at: new Date()
-                }
-              });
-
-              totalErrors++;
-              results.push({
-                orderId: order.id,
-                trackingId: order.tracking_id!,
-                success: false,
-                error: trackingResult.error || 'Unknown error'
-              });
-            }
-          }
-
-          // Add delay between batches to be respectful to the API
-          if (i < batches.length - 1) {
-            await new Promise(resolve => setTimeout(resolve, 1000)); // 1 second delay
-          }
-        }
-
-      } catch (error) {
-        console.error(`❌ [MANUAL_REFRESH] Error processing orders for API key ${apiKey.substring(0, 8)}:`, error);
-        
-        // Mark all orders in this batch as failed
-        for (const order of clientOrders) {
-          totalErrors++;
-          results.push({
-            orderId: order.id,
-            trackingId: order.tracking_id!,
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error'
-          });
-        }
-      }
-    }
-
-    const response = {
-      success: true,
-      message: `Manual refresh completed for ${totalProcessed} orders`,
-      stats: {
-        totalProcessed,
-        totalUpdated,
-        totalErrors,
-        timestamp: new Date().toISOString()
-      },
+    const totalUpdated = results.filter(r => r.success).length
+    return NextResponse.json({
+      success: true, message: `Manual refresh completed for ${results.length} orders`,
+      stats: { totalProcessed: results.length, totalUpdated, totalErrors: results.length - totalUpdated, timestamp: new Date().toISOString() },
       results
-    };
-
-    console.log(`✅ [MANUAL_REFRESH] Completed: ${totalUpdated} updated, ${totalErrors} errors`);
-    return NextResponse.json(response);
-
-  } catch (error) {
-    console.error(`❌ [MANUAL_REFRESH] Fatal error:`, error);
-    
-    return NextResponse.json(
-      { 
-        success: false, 
-        error: 'Fatal error in manual refresh',
-        message: error instanceof Error ? error.message : 'Unknown error'
-      }, 
-      { status: 500 }
-    );
+    })
+  } catch {
+    return NextResponse.json({ error: 'Could not refresh order statuses.' }, { status: 500 })
   }
 }
