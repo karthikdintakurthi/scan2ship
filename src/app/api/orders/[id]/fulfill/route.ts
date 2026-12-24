@@ -1,283 +1,161 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { delhiveryService } from '@/lib/delhivery';
-import { ShopifyApiService } from '@/lib/shopify-api';
-import { WebhookService } from '@/lib/webhook-service';
+import { NextRequest, NextResponse } from 'next/server'
+import type { orders } from '@prisma/client'
+import { prisma } from '@/lib/prisma'
+import { delhiveryService } from '@/lib/delhivery'
+import { ShopifyApiService } from '@/lib/shopify-api'
+import { WebhookService } from '@/lib/webhook-service'
+import { applySecurityMiddleware } from '@/lib/security-middleware'
+import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware'
+import { orderAccessWhere } from '@/lib/order-access'
 
-interface FulfillResponse {
-  success: boolean;
-  message: string;
-  orderId?: number;
-  trackingId?: string;
-  waybillNumber?: string;
-  error?: string;
+async function syncShopifyTracking(order: orders, waybill: string) {
+  const linked = await prisma.shopify_orders.findFirst({
+    where: { clientId: order.clientId, scan2shipOrderId: order.id },
+    select: { id: true, shopifyOrderId: true, syncData: true }
+  })
+  if (!linked) return
+
+  const data = linked.syncData
+  const shop = data && typeof data === 'object' && !Array.isArray(data) ? data.shop : null
+  const domain = shop && typeof shop === 'object' && !Array.isArray(shop) ? shop.domain : null
+  const result = await ShopifyApiService.updateOrderWithTracking(
+    order.clientId, linked.shopifyOrderId, waybill, order.courier_service,
+    typeof domain === 'string' ? domain : undefined
+  )
+
+  const now = new Date()
+  if (!result.success) {
+    const error = result.error || 'Shopify tracking update failed'
+    await prisma.orders.update({
+      where: { id: order.id },
+      data: {
+        shopify_status: 'error', shopify_api_status: 'failed', shopify_api_error: error,
+        last_shopify_attempt: now, updated_at: now
+      }
+    })
+    throw new Error(error)
+  }
+
+  await prisma.orders.update({
+    where: { id: order.id },
+    data: {
+      shopify_status: 'fulfilled', shopify_api_status: 'success', shopify_api_error: null,
+      shopify_tracking_number: waybill, last_shopify_attempt: now, updated_at: now
+    }
+  })
+  await prisma.shopify_orders.update({
+    where: { id: linked.id },
+    data: { status: 'fulfilled', updatedAt: now }
+  })
 }
 
-/**
- * Fulfill an order by calling Delhivery API and updating Shopify
- */
+function failure(error: string, status: number) {
+  return NextResponse.json({ success: false, error }, { status })
+}
+
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
-): Promise<NextResponse<FulfillResponse>> {
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const orderId = parseInt(params.id);
-    
-    if (isNaN(orderId)) {
-      return NextResponse.json({
-        success: false,
-        message: 'Invalid order ID',
-        error: 'Order ID must be a number'
-      }, { status: 400 });
+    const blocked = await applySecurityMiddleware(request, new NextResponse(), { rateLimit: 'api' })
+    if (blocked) return blocked
+    const auth = await authorizeUser(request, {
+      requiredRole: UserRole.CHILD_USER,
+      requiredPermissions: [PermissionLevel.WRITE],
+      requireActiveUser: true,
+      requireActiveClient: true
+    })
+    if (!auth.user) return auth.response
+
+    const orderId = Number((await params).id)
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) return failure('Invalid order ID', 400)
+    const where = await orderAccessWhere(orderId, auth.user)
+    const order = await prisma.orders.findUnique({ where })
+    if (!order) return failure('Order not found', 404)
+    if (order.courier_service.toLowerCase() !== 'delhivery') {
+      return failure('Only Delhivery orders can be fulfilled here.', 409)
     }
 
-    console.log(`🚀 [FULFILL_ORDER] Starting fulfillment process for order ${orderId}`);
+    // Tracking updates can change the API status after a successful booking.
+    const existing = order.delhivery_waybill_number || (order.delhivery_api_status === 'success' && order.tracking_id)
+    if (existing) {
+      return NextResponse.json({
+        success: true, alreadyFulfilled: true, message: 'Waybill already assigned',
+        orderId, trackingId: existing, waybillNumber: existing
+      })
+    }
 
-    // Get the order details
-    let order;
+    let waybill: string
+    let reference: string
     try {
-      order = await prisma.orders.findUnique({
-        where: { id: orderId },
-        include: {
-          clients: true
-        }
-      });
-      console.log(`🔍 [FULFILL_ORDER] Order query successful, order found:`, !!order);
-    } catch (dbQueryError) {
-      console.error(`❌ [FULFILL_ORDER] Database query failed:`, dbQueryError);
-      throw new Error(`Failed to fetch order from database: ${dbQueryError instanceof Error ? dbQueryError.message : 'Unknown database error'}`);
-    }
-
-    if (!order) {
-      return NextResponse.json({
-        success: false,
-        message: 'Order not found',
-        error: 'Order does not exist'
-      }, { status: 404 });
-    }
-
-    if (order.courier_service.toLowerCase() === 'dtdc_api') {
-      return NextResponse.json({ success: false, message: 'DTDC API shipments cannot be fulfilled via Delhivery.' }, { status: 409 });
-    }
-    // Check if order is already fulfilled
-    if (order.tracking_id && order.delhivery_api_status === 'success') {
-      return NextResponse.json({
-        success: false,
-        message: 'Order already fulfilled',
-        error: 'Order already has tracking information'
-      }, { status: 400 });
-    }
-
-    console.log(`📦 [FULFILL_ORDER] Order details:`, {
-      id: order.id,
-      referenceNumber: order.reference_number,
-      courierService: order.courier_service,
-      name: order.name,
-      address: order.address
-    });
-
-    // Call Delhivery API to create waybill
-    console.log(`🚚 [FULFILL_ORDER] Calling Delhivery API for order ${orderId}...`);
-    
-    let delhiveryResponse;
-    try {
-      delhiveryResponse = await delhiveryService.createOrder(order);
-    } catch (delhiveryError) {
-      console.error(`❌ [FULFILL_ORDER] Delhivery API exception:`, delhiveryError);
-      
-      // Update order with error status
+      const booking = await delhiveryService.createOrder(order)
+      if (!booking.success) throw new Error(booking.error || 'Delhivery rejected the shipment')
+      waybill = String(booking.waybill_number ?? '').trim()
+      if (!waybill) throw new Error('Delhivery did not return a waybill number')
+      reference = String(booking.order_id ?? '')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to create Delhivery waybill'
       await prisma.orders.update({
-        where: { id: orderId },
+        where,
         data: {
-          delhivery_api_status: 'failed',
-          delhivery_api_error: delhiveryError instanceof Error ? delhiveryError.message : 'Unknown Delhivery API error',
-          last_delhivery_attempt: new Date(),
-          updated_at: new Date()
+          delhivery_api_status: 'failed', delhivery_api_error: message,
+          last_delhivery_attempt: new Date(), updated_at: new Date()
         }
-      });
-
-      return NextResponse.json({
-        success: false,
-        message: 'Failed to create waybill',
-        error: delhiveryError instanceof Error ? delhiveryError.message : 'Unknown Delhivery API error'
-      }, { status: 500 });
-    }
-    
-    if (!delhiveryResponse.success) {
-      console.error(`❌ [FULFILL_ORDER] Delhivery API failed:`, delhiveryResponse.error);
-      
-      // Update order with error status
-      await prisma.orders.update({
-        where: { id: orderId },
-        data: {
-          delhivery_api_status: 'failed',
-          delhivery_api_error: delhiveryResponse.error,
-          last_delhivery_attempt: new Date(),
-          updated_at: new Date()
-        }
-      });
-
-      return NextResponse.json({
-        success: false,
-        message: 'Failed to create waybill',
-        error: delhiveryResponse.error
-      }, { status: 500 });
+      })
+      return failure(message, 502)
     }
 
-    console.log(`✅ [FULFILL_ORDER] Delhivery API successful:`, {
-      waybillNumber: delhiveryResponse.waybill_number,
-      orderId: delhiveryResponse.order_id
-    });
-
-    // Update order with Delhivery data
+    const attemptedAt = new Date()
     try {
       await prisma.orders.update({
-        where: { id: orderId },
+        where,
         data: {
-          tracking_id: delhiveryResponse.waybill_number,
-          delhivery_waybill_number: delhiveryResponse.waybill_number,
-          delhivery_order_id: delhiveryResponse.order_id,
+          tracking_id: waybill,
+          delhivery_waybill_number: waybill,
+          delhivery_order_id: reference,
           delhivery_api_status: 'success',
+          delhivery_api_error: null,
           tracking_status: 'manifested',
-          last_delhivery_attempt: new Date(),
-          shopify_status: 'pending', // Will be updated after Shopify call
-          updated_at: new Date()
+          last_delhivery_attempt: attemptedAt,
+          updated_at: attemptedAt
         }
-      });
-    } catch (dbError) {
-      console.error(`❌ [FULFILL_ORDER] Database update failed:`, dbError);
-      throw new Error(`Failed to update order in database: ${dbError instanceof Error ? dbError.message : 'Unknown database error'}`);
+      })
+    } catch (error) {
+      console.error('[FULFILL_ORDER] Failed to save waybill', { orderId, waybill, error })
+      return failure(`Delhivery issued waybill ${waybill}, but saving it could not be confirmed. Check the shipment before retrying.`, 500)
     }
 
-    console.log(`✅ [FULFILL_ORDER] Updated order ${orderId} with tracking: ${delhiveryResponse.waybill_number}`);
-
-    // Find the corresponding Shopify order
-    const shopifyOrder = await prisma.shopify_orders.findFirst({
-      where: {
-        orderId: orderId
-      }
-    });
-
-    if (shopifyOrder) {
-      console.log(`🛍️ [FULFILL_ORDER] Found Shopify order: ${shopifyOrder.shopifyOrderId}`);
-      
-      // Update Shopify with tracking information using order update (more reliable)
-      const shopifyUpdateResult = await ShopifyApiService.updateOrderWithTracking(
-        shopifyOrder.syncData?.shop?.domain || 'www.vanithafashionjewelry.com',
-        shopifyOrder.shopifyOrderId,
-        delhiveryResponse.waybill_number,
-        order.courier_service,
-        `https://www.delhivery.com/track/package/${delhiveryResponse.waybill_number}`
-      );
-
-      if (shopifyUpdateResult.success) {
-        console.log(`✅ [FULFILL_ORDER] Successfully updated Shopify order with tracking`);
-        
-        // Update Shopify order status
-        try {
-          await prisma.shopify_orders.update({
-            where: { id: shopifyOrder.id },
-            data: {
-              status: 'fulfilled',
-              updatedAt: new Date()
-            }
-          });
-        } catch (shopifyDbError) {
-          console.error(`❌ [FULFILL_ORDER] Failed to update Shopify order in database:`, shopifyDbError);
-        }
-
-        // Update order with Shopify success status
-        try {
-          await prisma.orders.update({
-            where: { id: orderId },
-            data: {
-              shopify_status: 'fulfilled',
-              shopify_tracking_number: delhiveryResponse.waybill_number,
-              shopify_api_status: 'success',
-              last_shopify_attempt: new Date(),
-              updated_at: new Date()
-            }
-          });
-        } catch (orderDbError) {
-          console.error(`❌ [FULFILL_ORDER] Failed to update order with Shopify status:`, orderDbError);
-        }
-      } else {
-        console.warn(`⚠️ [FULFILL_ORDER] Failed to update Shopify order:`, shopifyUpdateResult.error);
-        
-        // Update order with Shopify error status
-        try {
-          await prisma.orders.update({
-            where: { id: orderId },
-            data: {
-              shopify_status: 'error',
-              shopify_api_status: 'failed',
-              shopify_api_error: shopifyUpdateResult.error,
-              last_shopify_attempt: new Date(),
-              updated_at: new Date()
-            }
-          });
-        } catch (shopifyErrorDbError) {
-          console.error(`❌ [FULFILL_ORDER] Failed to update order with Shopify error status:`, shopifyErrorDbError);
-        }
-      }
-    } else {
-      console.log(`⚠️ [FULFILL_ORDER] No Shopify order found for Scan2Ship order ${orderId}`);
+    // Once saved, integration failures must never tell the operator to book again.
+    const warnings: string[] = []
+    try {
+      await syncShopifyTracking(order, waybill)
+    } catch (error) {
+      console.error('[FULFILL_ORDER] Shopify sync failed', orderId, error)
+      warnings.push('Shopify tracking sync could not be confirmed.')
     }
-
-    // Trigger webhooks for fulfillment
-    await WebhookService.triggerWebhooks('order.fulfilled', {
-      order: {
-        id: orderId,
-        trackingId: delhiveryResponse.waybill_number,
-        referenceNumber: order.reference_number
-      },
-      client: { id: order.clientId },
-      source: 'manual_fulfillment',
-      tracking: {
-        number: delhiveryResponse.waybill_number,
-        company: order.courier_service,
-        url: `https://www.delhivery.com/track/package/${delhiveryResponse.waybill_number}`
-      }
-    }, order.clientId, orderId.toString());
-
-    console.log(`🎉 [FULFILL_ORDER] Successfully fulfilled order ${orderId}`);
+    try {
+      await WebhookService.triggerWebhooks('order.fulfilled', {
+        order: { id: orderId, trackingId: waybill, referenceNumber: order.reference_number },
+        client: { id: order.clientId },
+        source: 'manual_fulfillment',
+        tracking: {
+          number: waybill, company: order.courier_service,
+          url: `https://www.delhivery.com/track/package/${waybill}`
+        }
+      }, order.clientId, orderId)
+    } catch (error) {
+      console.error('[FULFILL_ORDER] Webhook dispatch failed', orderId, error)
+      warnings.push('Fulfillment webhook dispatch failed.')
+    }
 
     return NextResponse.json({
-      success: true,
-      message: 'Order fulfilled successfully',
-      orderId: orderId,
-      trackingId: delhiveryResponse.waybill_number,
-      waybillNumber: delhiveryResponse.waybill_number
-    });
-
+      success: true, message: 'Order fulfilled successfully', orderId,
+      trackingId: waybill, waybillNumber: waybill, delhiveryOrderId: reference,
+      lastDelhiveryAttempt: attemptedAt, warnings
+    })
   } catch (error) {
-    console.error('❌ [FULFILL_ORDER] Error:', error);
-    
-    // Handle Prisma errors specifically
-    if (error && typeof error === 'object' && 'code' in error) {
-      const prismaError = error as any;
-      console.error('❌ [FULFILL_ORDER] Prisma error details:', {
-        code: prismaError.code,
-        message: prismaError.message,
-        meta: prismaError.meta
-      });
-      
-      return NextResponse.json({
-        success: false,
-        message: 'Database error occurred',
-        error: `Database error: ${prismaError.message}`,
-        details: prismaError.code
-      }, { status: 500 });
-    }
-    
-    // Handle other errors
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    console.error('❌ [FULFILL_ORDER] General error:', errorMessage);
-    
-    return NextResponse.json({
-      success: false,
-      message: 'Failed to fulfill order',
-      error: errorMessage
-    }, { status: 500 });
+    console.error('[FULFILL_ORDER] Error:', error)
+    return failure('Could not process the order. Check its tracking information before retrying.', 500)
   }
 }

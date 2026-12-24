@@ -666,14 +666,13 @@ export default function OrderList() {
   }
 
   const handleFulfillOrder = async (orderId: number) => {
+    const token = getAuthToken()
+    if (!token) {
+      alert('Authentication token not found. Please log in again.')
+      return
+    }
     setIsFulfilling(true)
     try {
-      // Get auth token from localStorage
-      const token = localStorage.getItem('authToken');
-      if (!token) {
-        throw new Error('Authentication token not found. Please log in again.');
-      }
-
       const response = await fetch(`/api/orders/${orderId}/fulfill`, {
         method: 'POST',
         headers: {
@@ -682,43 +681,33 @@ export default function OrderList() {
         }
       })
       
-      if (response.ok) {
-        const result = await response.json()
-        alert(`Order fulfilled successfully! Tracking ID: ${result.trackingId}`)
-        
-        // Refresh the orders list
-        fetchOrders(currentPage, searchTerm, fromDate, toDate, selectedPickupLocation, selectedCourierService, selectedTrackingStatus, selectedSubGroup)
-        
-        // Update the selected order if it's the same one
-        if (selectedOrder && selectedOrder.id === orderId) {
-          setSelectedOrder({
-            ...selectedOrder,
-            tracking_id: result.trackingId,
-            delhivery_waybill_number: result.waybillNumber,
-            delhivery_api_status: 'success'
+      const result = await response.json()
+      if (!response.ok || !result.success || !result.trackingId) {
+        alert(result.error || result.message || 'Could not confirm the waybill. Check tracking before retrying.')
+        return
+      }
+
+      setSelectedOrder(current => {
+        if (current?.id !== orderId) return current
+        return {
+          ...current,
+          tracking_id: result.trackingId,
+          delhivery_waybill_number: result.waybillNumber,
+          delhivery_api_error: undefined,
+          ...(!result.alreadyFulfilled && {
+            delhivery_api_status: 'success',
+            tracking_status: 'manifested',
+            delhivery_order_id: result.delhiveryOrderId,
+            last_delhivery_attempt: result.lastDelhiveryAttempt
           })
         }
-      } else {
-        const error = await response.json()
-        console.error('Fulfill order error response:', error)
-        
-        // Show more detailed error message
-        let errorMessage = 'Failed to fulfill order'
-        if (error.error) {
-          errorMessage += `: ${error.error}`
-        } else if (error.message) {
-          errorMessage += `: ${error.message}`
-        }
-        
-        if (error.details) {
-          errorMessage += ` (Error code: ${error.details})`
-        }
-        
-        alert(errorMessage)
-      }
+      })
+      const message = result.alreadyFulfilled ? 'Waybill already assigned.' : 'Order fulfilled successfully!'
+      alert([`${message} Tracking ID: ${result.trackingId}`, ...(result.warnings || [])].join('\n'))
+      fetchOrders(currentPage, searchTerm, fromDate, toDate, selectedPickupLocation, selectedCourierService, selectedTrackingStatus, selectedSubGroup)
     } catch (error) {
       console.error('Error fulfilling order:', error)
-      alert(`Error fulfilling order: ${error instanceof Error ? error.message : 'Unknown error'}`)
+      alert('Could not confirm the waybill. Refresh the order and check tracking before retrying.')
     } finally {
       setIsFulfilling(false)
     }
@@ -2749,7 +2738,7 @@ export default function OrderList() {
                   </div>
                   
                   {/* Fulfill Button */}
-                  {(!selectedOrder.tracking_id || selectedOrder.delhivery_api_status !== 'success') && (
+                  {!selectedOrder.delhivery_waybill_number && (!selectedOrder.tracking_id || selectedOrder.delhivery_api_status !== 'success') && (
                     <div className="mt-4 pt-4 border-t border-gray-200">
                       <button
                         onClick={() => handleFulfillOrder(selectedOrder.id)}

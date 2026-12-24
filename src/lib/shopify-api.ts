@@ -15,26 +15,26 @@ export class ShopifyApiService {
    * Update a Shopify order with tracking information
    */
   static async updateOrderWithTracking(
-    shopDomain: string,
+    clientId: string,
     orderId: string,
     trackingNumber: string,
-    courierService: string
+    courierService: string,
+    domain?: string
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      console.log(`🛍️ [SHOPIFY_API] Updating order ${orderId} in shop ${shopDomain} with tracking: ${trackingNumber}`);
-
-      // Get the Shopify integration for this shop
-      const integration = await prisma.shopify_integrations.findFirst({
-        where: {
-          shopDomain,
-          isActive: true
-        }
+      // Some order payloads omit the shop. Only infer it for a single active store.
+      const integrations = await prisma.shopify_integrations.findMany({
+        where: { clientId, isActive: true, shopDomain: domain || undefined },
+        select: { shopDomain: true, accessToken: true },
+        take: 2
       });
 
-      if (!integration) {
-        throw new Error(`No active Shopify integration found for shop: ${shopDomain}`);
+      if (integrations.length !== 1) {
+        throw new Error('Could not identify a single active Shopify store for this order');
       }
 
+      const [integration] = integrations;
+      const { shopDomain } = integration;
       if (!integration.accessToken) {
         throw new Error(`No access token found for shop: ${shopDomain}`);
       }
@@ -56,6 +56,7 @@ export class ShopifyApiService {
       // Make API call to Shopify
       const response = await fetch(`https://${shopDomain}/admin/api/2023-10/orders/${orderId}.json`, {
         method: 'PUT',
+        signal: AbortSignal.timeout(10000),
         headers: {
           'Content-Type': 'application/json',
           'X-Shopify-Access-Token': integration.accessToken
