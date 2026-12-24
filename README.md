@@ -83,7 +83,8 @@ Working:
 
 ```bash
 npm run dev            # dev server
-npm run build          # prisma generate + next build
+npm run build          # generate client, migrate on Vercel production, build
+npm run db:backup      # encrypted backup, see prisma/migrate-protection.md
 npm run db:studio      # Prisma Studio
 npm run db:status      # migration status
 npm run db:generate    # prisma generate
@@ -91,9 +92,9 @@ npm run db:push        # push schema (dev only)
 ```
 
 **Broken — the referenced files are not in the repo:**
-`prestart` (so `npm start`), `build:local`, `db:backup`, `db:migrate:safe`, `db:copy-prod`, `db:migrate-prod-to-local`, `db:sync-versions`, `db:add-a5-to-prod`, `test:api:all`, `coverage:audit`, `setup-db`, `seed`, `db:seed`, `setup-railway`, `railway`, `validate-env`, `validate-security`, `migrate:prod-to-qa{,-prisma,-direct,-corrected}`, `fix:sequences`.
+`prestart` (so `npm start`), `build:local`, `db:migrate:safe`, `db:copy-prod`, `db:migrate-prod-to-local`, `db:sync-versions`, `db:add-a5-to-prod`, `test:api:all`, `coverage:audit`, `setup-db`, `seed`, `db:seed`, `setup-railway`, `railway`, `validate-env`, `validate-security`, `migrate:prod-to-qa{,-prisma,-direct,-corrected}`, `fix:sequences`.
 
-**Broken by chaining:** `db:migrate:dev` and `db:migrate:deploy` both run `npm run db:backup` first, which fails — so the migration never runs and **no backup is taken**. Call `npx prisma migrate deploy` directly and back up manually.
+**Backups** require an explicit `DATABASE_URL` and a private `BACKUP_PASSPHRASE_FILE`. The `db:migrate:dev` and `db:migrate:deploy` wrappers run the backup and then migrate. Use `npm run db:backup` alone for a backup. Vercel production builds run Prisma migrations directly, so take and verify a backup before pushing.
 
 **Dangerous:** `db:reset` drops and recreates the database against whatever `DATABASE_URL` is in the environment. See [`prisma/migrate-protection.md`](prisma/migrate-protection.md).
 
@@ -101,7 +102,7 @@ npm run db:push        # push schema (dev only)
 
 ## Database migrations
 
-Read [`prisma/migrate-protection.md`](prisma/migrate-protection.md) first. Summary: back up manually with `pg_dump`, test on a copy, then `npx prisma migrate deploy`. Note that 30 of 34 foreign keys are `ON DELETE CASCADE` — deleting one `clients` row erases that tenant's orders *and* credit ledger.
+Read [`prisma/migrate-protection.md`](prisma/migrate-protection.md) first. Summary: create an encrypted backup, test a restore and rehearse migrations on an isolated copy before deployment. Note that 30 of 34 foreign keys are `ON DELETE CASCADE` — deleting one `clients` row erases that tenant's orders *and* credit ledger.
 
 ---
 

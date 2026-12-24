@@ -1,12 +1,6 @@
 # Database Migration Protection Guidelines
 
-> **⚠️ Read this first — reviewed 2026-08-08**
->
-> This document previously instructed you to run `./scripts/backup-db.sh` and `./scripts/safe-migrate.sh`. **Neither file exists.** `scripts/` is listed in `.gitignore:83`, so the directory is not version-controlled and contains only whatever happens to be on your machine.
->
-> **Consequence: `npm run db:backup` and `npm run db:migrate:safe` fail.** Because `db:migrate:dev` and `db:migrate:deploy` are defined as `npm run db:backup && prisma migrate ...`, the backup step fails first and the migration does not run — so those commands are currently broken rather than dangerous. Do not assume a backup was taken.
->
-> Until `scripts/` is version-controlled, **take backups manually** using the commands in "Taking a backup" below.
+Use `npm run db:backup` to run the tracked `scripts/backup-prod-db.sh`. The Vercel production build runs `prisma migrate deploy` without a backup. Create and verify a backup before pushing to the production branch. The separate `db:migrate:safe` script is still unavailable.
 
 ## 🚨 CRITICAL RULES
 
@@ -28,41 +22,45 @@ Also treat as destructive, because they move production data:
 - `npx prisma db push` — development schema updates
 - `npx prisma migrate status` — check migration status
 
-Call these directly. The `npm run db:migrate:*` wrappers are broken (see banner).
+The npm wrappers `db:migrate:dev` and `db:migrate:deploy` invoke the backup script first and then migrate. Never run the development command on production.
 
 ## 🛡️ PROTECTION STRATEGIES
 
-### 1. Taking a backup
+### 1. Create an encrypted backup
 
-Two scripts exist on disk but are **not tracked in git**, so they may not be present in a fresh clone:
+Use a compatible PostgreSQL client, Bash, Node, GnuPG 2 and shasum. Supply a direct TLS PostgreSQL connection through the environment. The script reads database name, user, password, host, port and sslmode from the URL. Use the intended project and environment. The script never sources local dotenv files.
 
-```bash
-./scripts/backup-prod-db.sh              # backup only
-./scripts/deploy-migration-with-backup.sh # backup + migrate deploy + status
-```
-
-If they are absent, back up manually:
+Create a private passphrase file once, or use an existing one. Keep a recovery copy in a secure location separate from the encrypted archive. Losing it means losing access to the backup.
 
 ```bash
-# Writes a full dump; adjust the path as needed
-pg_dump "$DATABASE_URL" > "backups/prod_backup_$(date +%Y%m%d_%H%M%S).sql"
+umask 077
+mkdir -p "$HOME/.local/share/scan2ship"
+export BACKUP_PASSPHRASE_FILE="$HOME/.local/share/scan2ship/production-backup.key"
+# Create a new key only when one does not exist. Never overwrite a recovery key.
+( set -C; openssl rand -hex 32 > "$BACKUP_PASSPHRASE_FILE" )
+# With the Vercel CLI linked to the intended project
+vercel env run -e production -- npm run db:backup
+# Or, with DATABASE_URL already exported, run npm run db:backup.
 ```
 
-Verify the dump is non-empty and ends with a completion marker before proceeding:
+The backup covers one database, including schema, data and sequences. Cluster-wide roles and server configuration require separate provisioning. The script streams a PostgreSQL custom archive into GnuPG, checks decryption and archive readability, and publishes a timestamped `.dump.gpg` file with a SHA-256 sidecar under the Git-ignored `backups/` directory. These checks do not replace a full test restore.
+
+### 2. Restore only to a new isolated database
+
+Use a private, disposable PostgreSQL cluster. Set `PGHOST` to its local socket directory, `PGPORT` to its port, and `PGUSER` to its local owner. Check the destination before restoring. Keep the recovery key path in `BACKUP_PASSPHRASE_FILE`.
 
 ```bash
-tail -c 200 backups/prod_backup_<timestamp>.sql
+set -euo pipefail
+archive=prod_backup_YYYYMMDD_HHMMSSZ.dump.gpg  # replace with the actual filename
+(cd backups && shasum -a 256 -c "$archive.sha256")
+createdb --host="${PGHOST:?}" --port="${PGPORT:?}" --username="${PGUSER:?}" scan2ship_verify
+gpg --batch --pinentry-mode loopback --no-symkey-cache \
+  --passphrase-file "$BACKUP_PASSPHRASE_FILE" --decrypt "backups/$archive" | \
+  pg_restore --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
+  --dbname=scan2ship_verify --exit-on-error --single-transaction --no-owner --no-acl
 ```
 
-> Backups in `backups/` are gitignored, unencrypted, and contain multi-tenant customer PII. Move them to encrypted storage and delete local copies when done.
-
-### 2. Test on a copy first
-
-```bash
-createdb vanitha-logistics-test
-psql -d vanitha-logistics-test -f backups/prod_backup_<timestamp>.sql
-# point DATABASE_URL at the copy, run the migration, verify, then apply to production
-```
+Compare table counts and ledger totals to the source snapshot. Explicitly point Prisma's `DATABASE_URL` at the test database before rehearsing `npx prisma migrate deploy`. Confirm the expected migration list and verify existing data after the rehearsal. Remove the isolated cluster after verification. The restored data contains sensitive information.
 
 ### 3. Check for drift before migrating
 
@@ -90,19 +88,6 @@ Before any migration:
 
 Note when reviewing SQL: 30 of the 34 existing foreign keys are `ON DELETE CASCADE`. Deleting a single `clients` row cascades to that tenant's entire order history **and** its credit ledger.
 
-## 🔄 ROLLBACK PROCEDURES
+## Recovery
 
-If migration fails:
-1. Stop the application
-2. Restore from backup: `psql "$DATABASE_URL" -f backups/prod_backup_<timestamp>.sql`
-3. Fix the migration issue
-4. Test again on a copy
-5. Re-apply when ready
-
-## 🔧 Making this document true again
-
-The guidance above is a workaround. The real fix:
-
-1. Remove `scripts/` from `.gitignore:83` and commit the scripts that exist.
-2. Restore or delete `scripts/backup-db.sh` and `scripts/safe-migrate.sh`, and the ~20 other `package.json` scripts that point at missing files.
-3. Guard `db:reset` behind an explicit environment check so it cannot run against production.
+If deployment fails, check migration state and preserve new writes. Restore the backup into an isolated database first. Reconcile changes made since the snapshot before any production recovery or cutover. Never replay a dump over a live database as a routine rollback.
