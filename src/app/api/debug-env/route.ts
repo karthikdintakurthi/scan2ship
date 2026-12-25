@@ -6,7 +6,6 @@ export async function GET(request: NextRequest) {
   if (!access.user) return access.response;
   try {
     const envVars = {
-      CATALOG_APP_URL: process.env.CATALOG_APP_URL,
       NODE_ENV: process.env.NODE_ENV,
       VERCEL: process.env.VERCEL,
       // Add other relevant env vars

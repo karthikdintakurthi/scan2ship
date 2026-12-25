@@ -48,7 +48,6 @@ export const corsConfig = {
     'X-Requested-With',
     'Accept',
     'Origin',
-    'X-API-Key',
     'X-Webhook-Signature',
     'X-Shopify-Hmac-Sha256',
     'X-Shopify-Shop-Domain',

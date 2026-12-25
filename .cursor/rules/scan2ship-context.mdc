@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Scan2Ship
 
-Multi-tenant India logistics SaaS (npm name `vanitha-logistics-app`). Merchants create orders, generate Delhivery/DTDC labels, track shipments, and pay from a credit wallet. Shopify + Catalog app integrations. Deployed on Vercel.
+Multi-tenant India logistics SaaS (npm name `vanitha-logistics-app`). Merchants create orders, generate Delhivery/DTDC labels, track shipments, and pay from a credit wallet. Shopify integration. Deployed on Vercel.
 
 **Stack:** Next.js 15 App Router · React 19 · Prisma 6 · PostgreSQL · Tailwind. There is **no** `src/middleware.ts`. Each API route authenticates itself.
 

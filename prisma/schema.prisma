@@ -18,6 +18,7 @@ model analytics_events {
   users     users?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+// Archived table. Preserve existing data and omit partner keys from Prisma Client.
 model api_keys {
   id          String    @id
   name        String
@@ -32,6 +33,7 @@ model api_keys {
   updatedAt   DateTime
   clients     clients   @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
+  @@ignore
   @@index([clientId])
   @@index([key])
 }
@@ -172,7 +174,7 @@ model clients {
   updatedAt             DateTime
   slug                  String?                @unique
   analytics_events      analytics_events[]
-  api_keys              api_keys[]
+  api_keys              api_keys[] @ignore
   client_config         client_config[]
   client_credit_costs   client_credit_costs[]
   client_credits        client_credits?
@@ -180,7 +182,7 @@ model clients {
   client_order_configs  client_order_configs?
   courier_services      courier_services[]
   credit_transactions   credit_transactions[]
-  cross_app_mappings    cross_app_mappings?
+  cross_app_mappings    cross_app_mappings? @ignore
   order_analytics       order_analytics[]
   orders                orders[]
   pickup_locations      pickup_locations[]
@@ -577,6 +579,7 @@ model webhooks {
   @@index([isActive])
 }
 
+// Archived table. Preserve existing data and omit this integration from Prisma Client.
 model cross_app_mappings {
   id                String   @id @default(cuid())
   scan2shipClientId String   @unique
@@ -587,6 +590,7 @@ model cross_app_mappings {
   updatedAt         DateTime @updatedAt
   scan2shipClient   clients  @relation(fields: [scan2shipClientId], references: [id], onDelete: Cascade)
 
+  @@ignore
   @@index([catalogClientId])
   @@index([isActive])
 }

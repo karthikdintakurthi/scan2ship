@@ -649,18 +649,19 @@ export async function GET(request: NextRequest) {
     
     console.log(`✅ [API_ORDERS_GET] Found ${orders.length} orders out of ${totalCount} total for client ID: ${client.id}`);
     
-    // Parse products JSON string for each order
+    // Older orders may contain either a JSON array or a serialized array.
     const processedOrders = orders.map(order => {
-      const parsedProducts = order.products ? JSON.parse(order.products) : null;
-      if (parsedProducts && parsedProducts.length > 0) {
-        console.log('🔍 [API_ORDERS_GET] Parsed products for order:', order.id, parsedProducts);
+      let items: unknown = order.products;
+      if (typeof items === 'string') {
+        try {
+          items = JSON.parse(items);
+        } catch {
+          items = null;
+        }
       }
-      return {
-        ...order,
-        products: parsedProducts
-      };
+      return { ...order, products: Array.isArray(items) ? items : null };
     });
-    
+
     return NextResponse.json({
       orders: processedOrders,
       pagination: {

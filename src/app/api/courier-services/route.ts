@@ -2,66 +2,39 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
-import { authenticateApiKey } from '@/lib/api-key-auth';
+
+async function authorizeCourierRequest(request: NextRequest, requiredRole: UserRole, permission: PermissionLevel) {
+  const blocked = await applySecurityMiddleware(
+    request,
+    new NextResponse(),
+    { rateLimit: 'api', cors: true, securityHeaders: true }
+  );
+  if (blocked) {
+    securityHeaders(blocked);
+    return { user: null, response: blocked };
+  }
+
+  const auth = await authorizeUser(request, {
+    requiredRole,
+    requiredPermissions: [permission],
+    requireActiveUser: true,
+    requireActiveClient: true
+  });
+  if (auth.response) securityHeaders(auth.response);
+  return auth;
+}
 
 export async function GET(request: NextRequest) {
   try {
-    // Apply security middleware
-    const securityResponse = await applySecurityMiddleware(
-      request,
-      new NextResponse(),
-      { rateLimit: 'api', cors: true, securityHeaders: true }
-    );
-    
-    if (securityResponse) {
-      securityHeaders(securityResponse);
-      return securityResponse;
-    }
-
-    let clientId: string;
-    let clientName: string;
-
-    // Try JWT authentication first
-    const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.CHILD_USER,
-      requiredPermissions: [PermissionLevel.READ],
-      requireActiveUser: true,
-      requireActiveClient: true
-    });
-
-    if (authResult.user) {
-      // JWT authentication successful
-      clientId = authResult.user.clientId;
-      console.log(`🔐 [API_COURIER_SERVICES_GET] JWT authentication successful for client: ${clientId}`);
-    } else {
-      // Try API key authentication
-      const apiKey = await authenticateApiKey(request);
-      
-      if (apiKey) {
-        // API key authentication successful
-        clientId = apiKey.clientId;
-        console.log(`🔑 [API_COURIER_SERVICES_GET] API key authentication successful for client: ${clientId}`);
-      } else {
-        // Both authentication methods failed
-        console.log(`❌ [API_COURIER_SERVICES_GET] Both JWT and API key authentication failed`);
-        const response = NextResponse.json(
-          { error: 'Authentication required' },
-          { status: 401 }
-        );
-        securityHeaders(response);
-        return response;
-      }
-    }
-
-    console.log(`📊 [API_COURIER_SERVICES_GET] Fetching courier services for client: ${clientId}`);
+    const auth = await authorizeCourierRequest(request, UserRole.CHILD_USER, PermissionLevel.READ);
+    if (!auth.user) return auth.response;
+    const { clientId } = auth.user;
 
     // Get courier services for the current client
     const courierServices = await prisma.courier_services.findMany({
-      where: { clientId: clientId },
+      where: { clientId },
       orderBy: { name: 'asc' }
     });
-
-    console.log(`🔍 [API_COURIER_SERVICES_GET] Raw courier services from DB:`, courierServices);
 
     const dtdcPickups = courierServices.some(s => s.code === 'dtdc_api' && s.isActive)
       ? await prisma.dtdc_accounts.findMany({
@@ -86,9 +59,6 @@ export async function GET(request: NextRequest) {
       estimatedDays: service.estimatedDays
     }));
 
-    console.log(`✅ [API_COURIER_SERVICES_GET] Found ${formattedServices.length} courier services for client ${clientId}`);
-    console.log(`📋 [API_COURIER_SERVICES_GET] Formatted services:`, formattedServices);
-
     // Get client name for response
     const client = await prisma.clients.findUnique({
       where: { id: clientId },
@@ -97,7 +67,7 @@ export async function GET(request: NextRequest) {
 
     const response = NextResponse.json({
       courierServices: formattedServices,
-      clientId: clientId,
+      clientId,
       clientName: client?.companyName || clientId
     });
 
@@ -118,51 +88,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    // Apply security middleware
-    const securityResponse = await applySecurityMiddleware(
-      request,
-      new NextResponse(),
-      { rateLimit: 'api', cors: true, securityHeaders: true }
-    );
-    
-    if (securityResponse) {
-      securityHeaders(securityResponse);
-      return securityResponse;
-    }
-
-    let clientId: string;
-
-    // Try JWT authentication first
-    const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.CHILD_USER,
-      requiredPermissions: [PermissionLevel.WRITE],
-      requireActiveUser: true,
-      requireActiveClient: true
-    });
-
-    if (authResult.user) {
-      // JWT authentication successful
-      clientId = authResult.user.clientId;
-      console.log(`🔐 [API_COURIER_SERVICES_POST] JWT authentication successful for client: ${clientId}`);
-    } else {
-      // Try API key authentication
-      const apiKey = await authenticateApiKey(request);
-      
-      if (apiKey) {
-        // API key authentication successful
-        clientId = apiKey.clientId;
-        console.log(`🔑 [API_COURIER_SERVICES_POST] API key authentication successful for client: ${clientId}`);
-      } else {
-        // Both authentication methods failed
-        console.log(`❌ [API_COURIER_SERVICES_POST] Both JWT and API key authentication failed`);
-        const response = NextResponse.json(
-          { error: 'Authentication required' },
-          { status: 401 }
-        );
-        securityHeaders(response);
-        return response;
-      }
-    }
+    const auth = await authorizeCourierRequest(request, UserRole.CHILD_USER, PermissionLevel.WRITE);
+    if (!auth.user) return auth.response;
+    const { clientId } = auth.user;
 
     const body = await request.json();
     const { 
@@ -182,8 +110,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Name and code are required' }, { status: 400 });
     }
 
-    console.log(`📝 [API_COURIER_SERVICES_POST] Creating courier service for client: ${clientId}`);
-
     // Create new courier service with rate configuration
     const newService = await prisma.courier_services.create({
       data: {
@@ -192,7 +118,7 @@ export async function POST(request: NextRequest) {
         code: code,
         isActive: isActive !== false,
         isDefault: false,
-        clientId: clientId,
+        clientId,
         // Rate calculation fields
         baseRate: baseRate ? parseFloat(baseRate) : null,
         ratePerKg: ratePerKg ? parseFloat(ratePerKg) : null,
@@ -203,8 +129,6 @@ export async function POST(request: NextRequest) {
         estimatedDays: estimatedDays ? parseInt(estimatedDays) : null
       }
     });
-
-    console.log(`✅ [API_COURIER_SERVICES_POST] Created courier service: ${newService.name}`);
 
     const response = NextResponse.json({
       success: true,
@@ -240,51 +164,9 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    // Apply security middleware
-    const securityResponse = await applySecurityMiddleware(
-      request,
-      new NextResponse(),
-      { rateLimit: 'api', cors: true, securityHeaders: true }
-    );
-    
-    if (securityResponse) {
-      securityHeaders(securityResponse);
-      return securityResponse;
-    }
-
-    let clientId: string;
-
-    // Try JWT authentication first
-    const authResult = await authorizeUser(request, {
-      requiredRole: UserRole.USER,
-      requiredPermissions: [PermissionLevel.WRITE],
-      requireActiveUser: true,
-      requireActiveClient: true
-    });
-
-    if (authResult.user) {
-      // JWT authentication successful
-      clientId = authResult.user.clientId;
-      console.log(`🔐 [API_COURIER_SERVICES_PUT] JWT authentication successful for client: ${clientId}`);
-    } else {
-      // Try API key authentication
-      const apiKey = await authenticateApiKey(request);
-      
-      if (apiKey) {
-        // API key authentication successful
-        clientId = apiKey.clientId;
-        console.log(`🔑 [API_COURIER_SERVICES_PUT] API key authentication successful for client: ${clientId}`);
-      } else {
-        // Both authentication methods failed
-        console.log(`❌ [API_COURIER_SERVICES_PUT] Both JWT and API key authentication failed`);
-        const response = NextResponse.json(
-          { error: 'Authentication required' },
-          { status: 401 }
-        );
-        securityHeaders(response);
-        return response;
-      }
-    }
+    const auth = await authorizeCourierRequest(request, UserRole.USER, PermissionLevel.WRITE);
+    if (!auth.user) return auth.response;
+    const { clientId } = auth.user;
 
     const body = await request.json();
     const { services } = body;
@@ -293,34 +175,28 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Services array is required' }, { status: 400 });
     }
 
-    console.log(`📝 [API_COURIER_SERVICES_PUT] Updating courier services for client: ${clientId}`);
-
     // Update courier services with rate configuration
-    const updatePromises = services.map(async (service: any) => {
-      if (service.id) {
-        return prisma.courier_services.update({
-          where: { id: service.id },
-          data: {
-            name: service.label,
-            code: service.value,
-            isActive: service.isActive !== false,
-            isDefault: service.isDefault || false,
-            // Rate calculation fields
-            baseRate: service.baseRate ? parseFloat(service.baseRate) : null,
-            ratePerKg: service.ratePerKg ? parseFloat(service.ratePerKg) : null,
-            minWeight: service.minWeight ? parseFloat(service.minWeight) : null,
-            maxWeight: service.maxWeight ? parseFloat(service.maxWeight) : null,
-            codCharges: service.codCharges ? parseFloat(service.codCharges) : null,
-            freeShippingThreshold: service.freeShippingThreshold ? parseFloat(service.freeShippingThreshold) : null,
-            estimatedDays: service.estimatedDays ? parseInt(service.estimatedDays) : null
-          }
-        });
-      }
-    });
+    const updates = services.filter(service => service.id).map(service =>
+      prisma.courier_services.update({
+        where: { id: service.id, clientId },
+        data: {
+          name: service.label,
+          code: service.value,
+          isActive: service.isActive !== false,
+          isDefault: service.isDefault || false,
+          // Rate calculation fields
+          baseRate: service.baseRate ? parseFloat(service.baseRate) : null,
+          ratePerKg: service.ratePerKg ? parseFloat(service.ratePerKg) : null,
+          minWeight: service.minWeight ? parseFloat(service.minWeight) : null,
+          maxWeight: service.maxWeight ? parseFloat(service.maxWeight) : null,
+          codCharges: service.codCharges ? parseFloat(service.codCharges) : null,
+          freeShippingThreshold: service.freeShippingThreshold ? parseFloat(service.freeShippingThreshold) : null,
+          estimatedDays: service.estimatedDays ? parseInt(service.estimatedDays) : null
+        }
+      })
+    );
 
-    await Promise.all(updatePromises.filter(Boolean));
-
-    console.log(`✅ [API_COURIER_SERVICES_PUT] Updated ${services.length} courier services`);
+    await prisma.$transaction(updates);
 
     const response = NextResponse.json({
       success: true,
@@ -331,6 +207,9 @@ export async function PUT(request: NextRequest) {
     return response;
 
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Courier service not found' }, { status: 404 });
+    }
     console.error('❌ [API_COURIER_SERVICES_PUT] Error updating courier services:', error);
     const response = NextResponse.json(
       { error: 'Failed to update courier services' },

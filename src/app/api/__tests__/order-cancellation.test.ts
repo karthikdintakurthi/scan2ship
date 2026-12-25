@@ -5,7 +5,6 @@ import { authorizeUser } from '@/lib/auth-middleware'
 import { prisma } from '@/lib/prisma'
 import { sealCredentials } from '@/lib/dtdc/credentials'
 import { getDelhiveryApiKey } from '@/lib/pickup-location-config'
-import { getCatalogApiKey } from '@/lib/cross-app-auth'
 
 jest.mock('next/server', () => ({
   NextResponse: class {
@@ -23,11 +22,9 @@ jest.mock('@/lib/auth-middleware', () => ({
 jest.mock('@/lib/analytics-service', () => ({}))
 jest.mock('@/lib/credit-service', () => ({}))
 jest.mock('@/lib/webhook-service', () => ({}))
-jest.mock('@/lib/cross-app-auth', () => ({ getCatalogApiKey: jest.fn() }))
 jest.mock('@/lib/pickup-location-config', () => ({ getDelhiveryApiKey: jest.fn() }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
   orders: { findMany: jest.fn(), delete: jest.fn() },
-  clients: { findUnique: jest.fn() },
   dtdc_bookings: { findUnique: jest.fn() },
   dtdc_accounts: { findFirst: jest.fn() },
   user_sub_groups: { findFirst: jest.fn() }
@@ -61,7 +58,7 @@ beforeEach(() => {
   ;(authorizeUser as jest.Mock).mockResolvedValue({ user })
   ;(getDelhiveryApiKey as jest.Mock).mockResolvedValue('del-key')
   db.orders.findMany.mockResolvedValue([order])
-  db.orders.delete.mockImplementation(async ({ where }) => ({ ...where, products: null }))
+  db.orders.delete.mockImplementation(async ({ where }) => ({ id: where.id, tracking_id: where.tracking_id }))
   db.dtdc_bookings.findUnique.mockResolvedValue({ awb: 'D123', account: account(true) })
 })
 
@@ -95,13 +92,12 @@ it.each([
   { ...dtdcReply, successConsignments: [{ success: true, reference_number: 'OTHER' }] },
   { ...dtdcReply, successConsignments: [{ success: false, reference_number: 'D123' }] },
   { ...dtdcReply, successConsignments: [] }, { ...dtdcReply, failedConsignments: [{ reason: 'Not eligible' }] }
-])('keeps the order and stock when DTDC does not confirm the AWB %j', async reply => {
+])('keeps the order when DTDC does not confirm the AWB %j', async reply => {
   respond(reply)
   const response = await bulk(request())
   expect(response.status).toBe(409)
   expect((await response.json()).error).toMatch(/Order #42.*DTDC/)
   expect(db.orders.delete).not.toHaveBeenCalled()
-  expect(getCatalogApiKey).not.toHaveBeenCalled()
 })
 
 it('exposes a carrier failure reason without echoing credentials', async () => {
@@ -173,20 +169,16 @@ it('checks access for the complete selection before contacting any carrier', asy
   expect(db.orders.delete).not.toHaveBeenCalled()
 })
 
-it('reports partial success, retaining failed orders and restoring inventory only for deleted orders', async () => {
+it('reports partial success and only contacts the two booked carriers', async () => {
   db.orders.findMany.mockResolvedValue([order, { ...delhivery, id: 43 }, { ...order, courier_service: 'other', id: 44 }])
-  db.orders.delete.mockImplementation(async ({ where }) => ({ ...where, products: where.id === 42 ? '[{"sku":"test"}]' : null }))
-  ;(getCatalogApiKey as jest.Mock).mockResolvedValue({ catalogApiKey: 'test', catalogClientId: 'test' })
-  db.clients.findUnique.mockResolvedValue({ slug: 'test' })
   respond(dtdcReply)
-  respond({ data: { summary: { totalRestored: 1 } } })
   respond({ status: false, remark: 'Already delivered' })
   const response = await bulk(request([42, 43, 44]))
   const result = await response.json()
   expect(response.status).toBe(409)
   expect(result.deletedOrders.map((o: { id: number }) => o.id)).toEqual([42, 44])
   expect(result.error).toMatch(/#43.*Already delivered/)
-  expect(getCatalogApiKey).toHaveBeenCalledTimes(1)
+  expect(fetch).toHaveBeenCalledTimes(2)
   expect(db.orders.delete).toHaveBeenCalledTimes(2)
   expect(jest.mocked(fetch).mock.invocationCallOrder[1]).toBeGreaterThan(db.orders.delete.mock.invocationCallOrder[0])
 })
@@ -197,7 +189,6 @@ it('distinguishes local deletion failure after a confirmed cancellation', async 
   const result = await (await deleteOne()).json()
   expect(result.error).toContain('carrier confirmed cancellation')
   expect(result.deletedCount).toBe(0)
-  expect(getCatalogApiKey).not.toHaveBeenCalled()
 })
 
 it('blocks cancellations when credentials are unavailable or the pickup conflicts', async () => {
@@ -220,4 +211,15 @@ it('uses a stored Delhivery waybill only when it does not conflict with the trac
   respond(delhiveryReply)
   expect((await deleteOne()).status).toBe(200)
   expect(db.orders.delete).toHaveBeenCalledTimes(1)
+})
+
+it('deletes an unbooked manual order without making any external request', async () => {
+  db.orders.findMany.mockResolvedValue([{ ...order, courier_service: 'manual', tracking_id: null }])
+  const response = await deleteOne()
+  expect(response.status).toBe(200)
+  expect((await response.json()).deletedCount).toBe(1)
+  expect(fetch).not.toHaveBeenCalled()
+  expect(db.orders.delete).toHaveBeenCalledWith(expect.objectContaining({
+    select: { id: true, name: true, mobile: true, tracking_id: true }
+  }))
 })

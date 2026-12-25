@@ -8,7 +8,6 @@ import { useAuth } from '@/contexts/AuthContext'
 import { getPickupLocationConfig } from '@/lib/pickup-location-config'
 import { getCourierServiceByValue, validateCourierServiceRestrictions } from '@/lib/courier-service-config'
 import { getOrderConfig, validateOrderData } from '@/lib/order-config'
-import { OrderItem } from '@/types/catalog'
 import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 
 
@@ -37,13 +36,8 @@ interface AddressFormData {
   skip_tracking: boolean
 }
 
-interface OrderFormProps {
-  selectedProducts?: OrderItem[];
-  onOrderSuccess?: () => void;
-}
-
-export default function OrderForm({ selectedProducts = [], onOrderSuccess }: OrderFormProps) {
-  const { refreshCredits, currentClient, currentSession } = useAuth();
+export default function OrderForm() {
+  const { refreshCredits, currentClient } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false)
   const [currentStep, setCurrentStep] = useState<'idle' | 'creating' | 'completed'>('idle')
   const [error, setError] = useState('')
@@ -849,39 +843,6 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
       return
     }
 
-    // Validate product stock before order submission
-    if (selectedProducts.length > 0) {
-      console.log('📦 [ORDER_FORM] Validating product stock before order submission');
-      for (const item of selectedProducts) {
-        const product = item.product;
-        const currentStock = product.stockLevel || 0;
-        const minStock = product.minStock || 0;
-        const requestedQuantity = item.quantity;
-        
-        console.log(`📦 [STOCK_VALIDATION] ${product.name}: Stock=${currentStock}, Min=${minStock}, Requested=${requestedQuantity}, IsPreorder=${item.isPreorder}`);
-        
-        // Skip stock validation for preorder items
-        if (item.isPreorder) {
-          console.log(`📦 [STOCK_VALIDATION] ${product.name} is a preorder - skipping stock validation`);
-          continue;
-        }
-        
-        if (currentStock <= 0) {
-          setError(`${product.name} is out of stock (Stock: ${currentStock}). Please remove it from the order or add it as a preorder.`);
-          return;
-        }
-        
-        const remainingStock = currentStock - requestedQuantity;
-        if (remainingStock < minStock) {
-          const maxAllowedQuantity = currentStock - minStock;
-          setError(`${product.name} - Cannot order ${requestedQuantity} units. Maximum allowed: ${maxAllowedQuantity} (to maintain minimum stock of ${minStock}). Consider adding as preorder instead.`);
-          return;
-        }
-      }
-      console.log('✅ [ORDER_FORM] All products have sufficient stock or are preorders');
-    }
-
-
     // Validate reseller mobile number if provided
     if (formData.reseller_mobile && !validateMobileNumber(formData.reseller_mobile)) {
       setError('Reseller mobile number must be exactly 10 digits and start with 6, 7, 8, or 9')
@@ -1001,32 +962,8 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         ...(isDtdcApi ? { dtdcProduction: dtdcPickup?.production } : {}),
         reference_number: formData.reference_number,
         skip_tracking: !isDtdcApi && formData.skip_tracking,
-        creationPattern, // Add creation pattern to order data
-        // Include product details if any products were selected
-        products: selectedProducts.length > 0 ? selectedProducts.map(item => {
-          console.log('🔍 [ORDER_FORM] Mapping product for order:', {
-            sku: item.product.sku,
-            name: item.product.name,
-            thumbnailUrl: item.product.thumbnailUrl,
-            isPreorder: item.isPreorder
-          });
-          return {
-            sku: item.product.sku,
-            name: item.product.name,
-            quantity: item.quantity,
-            price: item.price,
-            thumbnailUrl: item.product.thumbnailUrl,
-            isPreorder: item.isPreorder || false
-          };
-        }) : undefined
+        creationPattern
       }
-
-      // Debug logging to see what values are being sent
-      console.log('🔍 [ORDER_FORM] Form data debug:')
-      console.log('  - formData.mobile_number:', formData.mobile_number)
-      console.log('  - orderData.mobile:', orderData.mobile)
-      console.log('  - orderData.phone:', orderData.phone)
-      console.log('  - Full orderData:', orderData)
 
       // Get auth token from localStorage
       const token = localStorage.getItem('authToken');
@@ -1064,54 +1001,6 @@ export default function OrderForm({ selectedProducts = [], onOrderSuccess }: Ord
         setSuccess(isDtdcApi
           ? `DTDC booked · AWB ${result.order.trackingId} · Order ${result.order.referenceNumber}`
           : `Order created successfully! Order Number: ${result.order.referenceNumber}`)
-        
-        // A replay may already have updated inventory on the first successful submission.
-        if (selectedProducts.length > 0 && !result.replay) {
-          try {
-            console.log('🔄 [ORDER_FORM] Updating inventory in catalog-app...');
-            const inventoryItems = selectedProducts.map(item => ({
-              sku: item.product.sku,
-              quantity: item.quantity,
-              isPreorder: item.isPreorder || false
-            }));
-
-            // Call catalog API to reduce inventory
-            const inventoryResponse = await fetch('/api/catalog', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${currentSession?.token}`,
-              },
-              body: JSON.stringify({
-                action: 'reduce_inventory',
-                data: { items: inventoryItems, orderNumber: result.order.orderNumber }
-              }),
-            });
-            
-            if (inventoryResponse.ok) {
-              const data = await inventoryResponse.json();
-              if (data.data?.allItemsAvailable) {
-                console.log('✅ [ORDER_FORM] Inventory updated successfully in catalog-app');
-              } else {
-                console.warn('⚠️ [ORDER_FORM] Some items were not available in inventory');
-              }
-            } else {
-              console.warn('⚠️ [ORDER_FORM] Failed to update inventory in catalog-app');
-            }
-          } catch (inventoryError) {
-            console.error('❌ [ORDER_FORM] Failed to update inventory in catalog-app:', inventoryError);
-            // Don't fail the order creation if inventory update fails
-            setError(prev => prev + ' (Note: Order created but inventory update failed)');
-          }
-        }
-        
-        // Call the success callback to reset product selection
-        if (onOrderSuccess) {
-          console.log('🔄 [ORDER_FORM] Calling onOrderSuccess callback');
-          onOrderSuccess();
-        } else {
-          console.log('⚠️ [ORDER_FORM] onOrderSuccess callback not provided');
-        }
         
         // Refresh credit balance immediately after successful order creation
         refreshCredits();

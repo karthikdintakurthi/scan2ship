@@ -79,8 +79,7 @@ interface Order {
   return_reason?: string
   ewbn?: string
   
-  // Catalog integration fields
-  products?: any[] // JSON array of selected products from catalog-app
+  products?: any[] // Structured line items retained on older orders
 }
 
 const courierNames: Record<string, string> = {
@@ -2643,7 +2642,6 @@ export default function OrderList() {
                   <div className="bg-gray-50 rounded-lg p-4">
                     <div className="space-y-3">
                       {selectedOrder.products.map((product: any, index: number) => {
-                        console.log('🔍 [ORDER_LIST] Product data:', product);
                         return (
                         <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg border border-gray-200">
                           <div className="flex items-center space-x-3">
@@ -2655,16 +2653,12 @@ export default function OrderList() {
                                   className="w-12 h-12 object-cover rounded-md cursor-pointer hover:opacity-80 transition-opacity"
                                   onClick={() => handleImageClick(product.thumbnailUrl, product.name)}
                                   onError={(e) => {
-                                    console.log('❌ [ORDER_LIST] Image failed to load:', product.thumbnailUrl);
                                     // Hide the broken image and show placeholder
                                     e.currentTarget.style.display = 'none';
                                     const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
                                     if (placeholder) {
                                       placeholder.style.display = 'flex';
                                     }
-                                  }}
-                                  onLoad={() => {
-                                    console.log('✅ [ORDER_LIST] Image loaded successfully:', product.thumbnailUrl);
                                   }}
                                 />
                                 <div className="w-12 h-12 bg-gray-200 rounded-md flex items-center justify-center absolute top-0 left-0" style={{display: 'none'}}>

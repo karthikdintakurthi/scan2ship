@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Scan2Ship API Collection",
-    "description": "Complete API collection for the Scan2Ship logistics platform.\n\nGenerated from source on 2026-08-08 — covers all 133 handlers across 87 route files.\n\n## Setup\n1. Set `base_url` (default `http://localhost:3000/api`).\n2. Run **Authentication → Create Auth / Login**; the test script stores `auth_token` and `client_id` automatically.\n3. For External API requests, set `api_key`.\n\n## Notes\n- Each request description states its required auth and minimum role, and links to its source file.\n- Query parameters are added disabled by default — enable the ones you need.\n- Request bodies show required fields with sample values; optional fields are omitted.\n- Endpoints marked ⚠️ have no authentication. Several are unintended; see `docs/audits/FULL_APP_AUDIT_2026-08-08.md`.",
+    "description": "API collection for the Scan2Ship logistics platform.\n\nBased on the 2026-08-08 API snapshot. Retired endpoints have been removed.\n\n## Setup\n1. Set `base_url` (default `http://localhost:3000/api`).\n2. Run **Authentication → Create Auth / Login**; the test script stores `auth_token` and `client_id` automatically.\n\n## Notes\n- Each request description states its required auth and minimum role, and links to its source file.\n- Query parameters are added disabled by default — enable the ones you need.\n- Request bodies show required fields with sample values; optional fields are omitted.\n- Endpoints marked ⚠️ have no authentication. Several are unintended; see `docs/audits/FULL_APP_AUDIT_2026-08-08.md`.",
     "version": "2.0.0",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -23,11 +23,6 @@
     },
     {
       "key": "auth_token",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "api_key",
       "value": "",
       "type": "string"
     },
@@ -645,98 +640,6 @@
       ]
     },
     {
-      "name": "External API (API key)",
-      "description": "2 endpoints",
-      "item": [
-        {
-          "name": "Create External / Orders",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "x-api-key",
-                "value": "{{api_key}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"name\": \"Test Customer\",\n  \"mobile\": \"9876543210\",\n  \"address\": \"12 Main Street\",\n  \"city\": \"Hyderabad\",\n  \"state\": \"Telangana\",\n  \"pincode\": \"500001\",\n  \"courier_service\": \"delhivery\",\n  \"pickup_location\": \"Main Warehouse\",\n  \"package_value\": 1500,\n  \"weight\": 500,\n  \"total_items\": 1\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/external/orders",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "external",
-                "orders"
-              ]
-            },
-            "description": "**`POST /api/external/orders`**\n\nAPI key auth (`x-api-key` header). Scope-checked.\n\nSource: `src/app/api/external/orders/route.ts`"
-          }
-        },
-        {
-          "name": "Get External / Orders",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "x-api-key",
-                "value": "{{api_key}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/external/orders?page=1&limit=20&search=&fromDate=&toDate=",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "external",
-                "orders"
-              ],
-              "query": [
-                {
-                  "key": "page",
-                  "value": "1",
-                  "disabled": true
-                },
-                {
-                  "key": "limit",
-                  "value": "20",
-                  "disabled": true
-                },
-                {
-                  "key": "search",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "fromDate",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "toDate",
-                  "value": "",
-                  "disabled": true
-                }
-              ]
-            },
-            "description": "**`GET /api/external/orders`**\n\nAPI key auth (`x-api-key` header). Scope-checked.\n\nSource: `src/app/api/external/orders/route.ts`"
-          }
-        }
-      ]
-    },
-    {
       "name": "Credits",
       "description": "4 endpoints",
       "item": [
@@ -879,42 +782,6 @@
       "description": "7 endpoints",
       "item": [
         {
-          "name": "Create Carrier / Rates",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "x-api-key",
-                "value": "{{api_key}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{}"
-            },
-            "url": {
-              "raw": "{{base_url}}/carrier/rates",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "carrier",
-                "rates"
-              ]
-            },
-            "description": "**`POST /api/carrier/rates`**\n\nAPI key auth (`x-api-key` header). Scope-checked.\n\nSource: `src/app/api/carrier/rates/route.ts`"
-          }
-        },
-        {
           "name": "Create Courier Services",
           "request": {
             "method": "POST",
@@ -943,29 +810,6 @@
               ]
             },
             "description": "**`POST /api/courier-services`**\n\nBearer JWT required. Minimum role: `child_user`.\n\nSource: `src/app/api/courier-services/route.ts`"
-          }
-        },
-        {
-          "name": "Get Carrier / Rates",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "x-api-key",
-                "value": "{{api_key}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/carrier/rates",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "carrier",
-                "rates"
-              ]
-            },
-            "description": "**`GET /api/carrier/rates`**\n\nAPI key auth (`x-api-key` header). Scope-checked.\n\nSource: `src/app/api/carrier/rates/route.ts`"
           }
         },
         {
@@ -2044,122 +1888,6 @@
       ]
     },
     {
-      "name": "API Keys",
-      "description": "4 endpoints",
-      "item": [
-        {
-          "name": "Create Api Keys",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"name\": \"Test Customer\",\n  \"permissions\": [\"orders:read\"],\n  \"expiresInDays\": 90\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/api-keys",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api-keys"
-              ]
-            },
-            "description": "**`POST /api/api-keys`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/api-keys/route.ts`"
-          }
-        },
-        {
-          "name": "Delete Api Keys / :id",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/api-keys/:id",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api-keys",
-                ":id"
-              ],
-              "variable": [
-                {
-                  "key": "id",
-                  "value": "{{order_id}}"
-                }
-              ]
-            },
-            "description": "**`DELETE /api/api-keys/[id]`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/api-keys/[id]/route.ts`"
-          }
-        },
-        {
-          "name": "Get Api Keys",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/api-keys",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api-keys"
-              ]
-            },
-            "description": "**`GET /api/api-keys`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/api-keys/route.ts`"
-          }
-        },
-        {
-          "name": "Update Api Keys / :id",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"name\": \"Test Customer\",\n  \"permissions\": [\"orders:read\"],\n  \"isActive\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/api-keys/:id",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api-keys",
-                ":id"
-              ],
-              "variable": [
-                {
-                  "key": "id",
-                  "value": "{{order_id}}"
-                }
-              ]
-            },
-            "description": "**`PUT /api/api-keys/[id]`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/api-keys/[id]/route.ts`"
-          }
-        }
-      ]
-    },
-    {
       "name": "Analytics & Reports",
       "description": "5 endpoints",
       "item": [
@@ -2292,38 +2020,6 @@
       "description": "37 endpoints",
       "item": [
         {
-          "name": "Create Admin / Api Keys",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"name\": \"Test Customer\",\n  \"clientId\": \"{{client_id}}\",\n  \"permissions\": [\"orders:read\"],\n  \"expiresAt\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/admin/api-keys",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "api-keys"
-              ]
-            },
-            "description": "**`POST /api/admin/api-keys`**\n\nBearer JWT required. Minimum role: `super_admin`.\n\nSource: `src/app/api/admin/api-keys/route.ts`"
-          }
-        },
-        {
           "name": "Create Admin / Clients",
           "request": {
             "method": "POST",
@@ -2432,38 +2128,6 @@
               ]
             },
             "description": "**`POST /api/admin/credits/[clientId]/costs`**\n\nBearer JWT required. Minimum role: `admin`.\n\nSource: `src/app/api/admin/credits/[clientId]/costs/route.ts`"
-          }
-        },
-        {
-          "name": "Create Admin / Cross App Mappings",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"scan2shipClientId\": \"\",\n  \"catalogClientId\": \"\",\n  \"catalogApiKey\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/admin/cross-app-mappings",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "cross-app-mappings"
-              ]
-            },
-            "description": "**`POST /api/admin/cross-app-mappings`**\n\n**⚠️ UNAUTHENTICATED — the auth call is present but commented out in source** (`// TODO: Restore authentication in production`). Anyone can call this.\n\nSource: `src/app/api/admin/cross-app-mappings/route.ts`"
           }
         },
         {
@@ -2659,31 +2323,6 @@
           }
         },
         {
-          "name": "Delete Admin / Api Keys / :id",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/admin/api-keys/:id",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "api-keys",
-                ":id"
-              ],
-              "variable": [
-                {
-                  "key": "id",
-                  "value": "{{order_id}}"
-                }
-              ]
-            },
-            "description": "**`DELETE /api/admin/api-keys/[id]`**\n\nBearer JWT required. Minimum role: `super_admin`.\n\nSource: `src/app/api/admin/api-keys/[id]/route.ts`"
-          }
-        },
-        {
           "name": "Delete Admin / Clients / :id",
           "request": {
             "method": "DELETE",
@@ -2706,49 +2345,6 @@
               ]
             },
             "description": "**`DELETE /api/admin/clients/[id]`**\n\nBearer JWT required. Minimum role: `master_admin`.\n\nSource: `src/app/api/admin/clients/[id]/route.ts`"
-          }
-        },
-        {
-          "name": "Delete Admin / Cross App Mappings / :id",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/admin/cross-app-mappings/:id",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "cross-app-mappings",
-                ":id"
-              ],
-              "variable": [
-                {
-                  "key": "id",
-                  "value": "{{order_id}}"
-                }
-              ]
-            },
-            "description": "**`DELETE /api/admin/cross-app-mappings/[id]`**\n\n**⚠️ UNAUTHENTICATED — the auth call is present but commented out in source** (`// TODO: Restore authentication in production`). Anyone can call this.\n\nSource: `src/app/api/admin/cross-app-mappings/[id]/route.ts`"
-          }
-        },
-        {
-          "name": "Get Admin / Api Keys",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/admin/api-keys",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "api-keys"
-              ]
-            },
-            "description": "**`GET /api/admin/api-keys`**\n\nBearer JWT required. Minimum role: `super_admin`.\n\nSource: `src/app/api/admin/api-keys/route.ts`"
           }
         },
         {
@@ -2920,24 +2516,6 @@
           }
         },
         {
-          "name": "Get Admin / Cross App Mappings",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/admin/cross-app-mappings",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "cross-app-mappings"
-              ]
-            },
-            "description": "**`GET /api/admin/cross-app-mappings`**\n\n**⚠️ UNAUTHENTICATED — the auth call is present but commented out in source** (`// TODO: Restore authentication in production`). Anyone can call this.\n\nSource: `src/app/api/admin/cross-app-mappings/route.ts`"
-          }
-        },
-        {
           "name": "Get Admin / Database Health",
           "request": {
             "method": "GET",
@@ -3050,45 +2628,6 @@
               ]
             },
             "description": "**`GET /api/admin/users`**\n\nBearer JWT required. Minimum role: `admin`.\n\nSource: `src/app/api/admin/users/route.ts`"
-          }
-        },
-        {
-          "name": "Update Admin / Api Keys / :id",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"name\": \"Test Customer\",\n  \"isActive\": \"\",\n  \"permissions\": [\"orders:read\"],\n  \"expiresAt\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/admin/api-keys/:id",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "api-keys",
-                ":id"
-              ],
-              "variable": [
-                {
-                  "key": "id",
-                  "value": "{{order_id}}"
-                }
-              ]
-            },
-            "description": "**`PUT /api/admin/api-keys/[id]`**\n\nBearer JWT required. Minimum role: `super_admin`.\n\nSource: `src/app/api/admin/api-keys/[id]/route.ts`"
           }
         },
         {
@@ -3247,45 +2786,6 @@
               ]
             },
             "description": "**`PUT /api/admin/credits/[clientId]/costs`**\n\nBearer JWT required. Minimum role: `admin`.\n\nSource: `src/app/api/admin/credits/[clientId]/costs/route.ts`"
-          }
-        },
-        {
-          "name": "Update Admin / Cross App Mappings / :id",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"catalogClientId\": \"\",\n  \"catalogApiKey\": \"\",\n  \"isActive\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/admin/cross-app-mappings/:id",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "admin",
-                "cross-app-mappings",
-                ":id"
-              ],
-              "variable": [
-                {
-                  "key": "id",
-                  "value": "{{order_id}}"
-                }
-              ]
-            },
-            "description": "**`PUT /api/admin/cross-app-mappings/[id]`**\n\nBearer JWT required. Minimum role: `super_admin`.\n\nSource: `src/app/api/admin/cross-app-mappings/[id]/route.ts`"
           }
         },
         {
@@ -3524,74 +3024,6 @@
               ]
             },
             "description": "**`POST /api/process-text`**\n\nBearer JWT required. Minimum role: `child_user`.\n\nSource: `src/app/api/process-text/route.ts`"
-          }
-        }
-      ]
-    },
-    {
-      "name": "Catalog",
-      "description": "2 endpoints",
-      "item": [
-        {
-          "name": "Create Catalog",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"action\": \"\",\n  \"data\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/catalog",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "catalog"
-              ]
-            },
-            "description": "**`POST /api/catalog`**\n\nBearer JWT required. Minimum role: `child_user`.\n\nSource: `src/app/api/catalog/route.ts`"
-          }
-        },
-        {
-          "name": "Create Catalog Simple",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"action\": \"\",\n  \"data\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/catalog-simple",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "catalog-simple"
-              ]
-            },
-            "description": "**`POST /api/catalog-simple`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/catalog-simple/route.ts`"
           }
         }
       ]
@@ -3900,37 +3332,6 @@
               ]
             },
             "description": "**`POST /api/cron/test-tracking`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/cron/test-tracking/route.ts`"
-          }
-        },
-        {
-          "name": "Create Test Catalog",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{}"
-            },
-            "url": {
-              "raw": "{{base_url}}/test-catalog",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "test-catalog"
-              ]
-            },
-            "description": "**`POST /api/test-catalog`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/test-catalog/route.ts`"
           }
         },
         {

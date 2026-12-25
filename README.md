@@ -1,6 +1,6 @@
 # Scan2Ship
 
-Multi-tenant logistics / shipping SaaS. Merchants create orders, generate courier waybills and labels, track shipments, and pay per order from a credit balance. Integrates with Delhivery (API), DTDC (manual slip management), Shopify, and an external Catalog app.
+Multi-tenant logistics / shipping SaaS. Merchants create orders, generate courier waybills and labels, track shipments, and pay per order from a credit balance. Integrates with Delhivery (API), DTDC and Shopify.
 
 - **Stack:** Next.js 15 (App Router) · TypeScript · Prisma 6 · PostgreSQL · Tailwind · deployed on Vercel
 - **Scale:** ~62k LOC, 87 API routes, 27 Prisma models
@@ -46,10 +46,9 @@ Feature-gated — omit them and the corresponding feature is unavailable:
 | AI address parsing | `OPENAI_API_KEY`, `OPENAI_MODEL` |
 | Shopify | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_WEBHOOK_SECRET`, `SHOPIFY_SHOP_NAME`, `SHOPIFY_API_VERSION`, `SHOPIFY_ADMIN_ACCESS_TOKEN` |
 | Delhivery | `DELHIVERY_BASE_URL`, `DELHIVERY_WEBHOOK_SECRET` (per-tenant API keys live in the `pickup_locations` table, not env) |
-| Catalog app | `CATALOG_APP_URL` |
 | Payments UI | `NEXT_PUBLIC_UPI_ID`, `NEXT_PUBLIC_PAYEE_NAME` |
 
-> **`env-template.env` is incomplete.** 18 variables read by the code are absent from it — notably `ALLOWED_ORIGINS`, the nine `DB_POOL_*`/`DB_*` tuning vars, and the four `*_TIMEOUT` vars. It also lists 8 variables nothing reads (`MAX_FILE_SIZE`, `ALLOWED_FILE_TYPES`, `RATE_LIMIT_WINDOW`, `RATE_LIMIT_MAX_REQUESTS`, `LOG_FILE_PATH`, `NEXT_PUBLIC_CATALOG_APP_URL`, `SHOPIFY_APP_URL`, `NEXT_TELEMETRY_DISABLED`) — setting those has no effect.
+> **`env-template.env` is incomplete.** 18 variables read by the code are absent from it — notably `ALLOWED_ORIGINS`, the nine `DB_POOL_*`/`DB_*` tuning vars, and the four `*_TIMEOUT` vars. It also lists 7 variables nothing reads (`MAX_FILE_SIZE`, `ALLOWED_FILE_TYPES`, `RATE_LIMIT_WINDOW`, `RATE_LIMIT_MAX_REQUESTS`, `LOG_FILE_PATH`, `SHOPIFY_APP_URL`, `NEXT_TELEMETRY_DISABLED`) — setting those has no effect.
 
 ---
 
@@ -58,7 +57,7 @@ Feature-gated — omit them and the corresponding feature is unavailable:
 ```
 src/
 ├── app/
-│   ├── api/          87 route handlers — each authenticates itself
+│   ├── api/          Route handlers with per-route authentication
 │   │                 (there is NO src/middleware.ts; no edge-level protection)
 │   ├── admin/        platform + tenant admin UI
 │   ├── orders/  view-orders/  settings/  reports/  credits/  tracking/
@@ -71,7 +70,7 @@ prisma/schema.prisma  27 models, 34 migrations
 
 **Multi-tenancy.** Every tenant is a `clients` row; almost every table carries `clientId`. Isolation is enforced **per query, by hand** — there is no Prisma middleware or RLS enforcing it. Any new query against a tenant-scoped table must include `clientId` in its `where`. Several existing handlers do not; see the audit.
 
-**Auth.** JWT bearer tokens (`src/lib/auth-middleware.ts`), plus API-key auth for the external/partner API (`src/lib/api-key-auth.ts`). Roles, ascending: `child_user` → `user` → `client_admin` → `super_admin` → `master_admin`. Note `UserRole.ADMIN` appears in several routes but **is not a member of the enum**.
+**Auth.** JWT bearer tokens (`src/lib/auth-middleware.ts`). Roles, ascending: `child_user` → `user` → `client_admin` → `super_admin` → `master_admin`. Note `UserRole.ADMIN` appears in several routes but **is not a member of the enum**.
 
 **Credits.** One credit per order by default (`CREDIT_COSTS` in `src/lib/credit-service.ts`). Balances live in `client_credits`, with a `credit_transactions` ledger.
 
@@ -130,17 +129,17 @@ Coverage is near zero regardless: 12 test files against 87 API routes.
 | [`docs/integrations/DTDC_AUDIT_REPORT.md`](docs/integrations/DTDC_AUDIT_REPORT.md) | DTDC: partial implementation, no API integration |
 | [`docs/integrations/DTDC_VARIANTS_IMPLEMENTATION.md`](docs/integrations/DTDC_VARIANTS_IMPLEMENTATION.md) | DTDC / DTDC COD / DTDC Plus slip management |
 | [`docs/DEPLOY_USER_CUSTOM_FROM_ADDRESS_MIGRATION.md`](docs/DEPLOY_USER_CUSTOM_FROM_ADDRESS_MIGRATION.md) | One specific migration runbook |
-| [`docs/api/Scan2Ship_API_Collection.postman_collection.json`](docs/api/Scan2Ship_API_Collection.postman_collection.json) | Postman collection — all 133 handlers across all 87 routes, generated from source |
+| [`docs/api/Scan2Ship_API_Collection.postman_collection.json`](docs/api/Scan2Ship_API_Collection.postman_collection.json) | Postman examples for the application routes |
 
 ---
 
 ### API reference
 
-Import [`docs/api/Scan2Ship_API_Collection.postman_collection.json`](docs/api/Scan2Ship_API_Collection.postman_collection.json) into Postman. It covers all 133 handlers across the 87 route files, grouped into 18 folders. Every request records its required auth and minimum role, and links to the source file it was derived from.
+Import [`docs/api/Scan2Ship_API_Collection.postman_collection.json`](docs/api/Scan2Ship_API_Collection.postman_collection.json) into Postman.
 
-Set `base_url`, then run **Authentication → Create Auth / Login** — its test script stores `auth_token` and `client_id` for you. Set `api_key` for the External API folder.
+Set `base_url`, then run **Authentication → Create Auth / Login**. The test script stores `auth_token` and `client_id` for you.
 
-Auth breakdown across the surface: **101** JWT-protected, **4** API-key, **1** HMAC (Shopify webhook), **27** with no authentication. Some of those 27 are public by design (login, registration, PWA manifest); the rest are gaps documented in the audit and are marked ⚠️ in their request descriptions.
+The collection is based on a dated snapshot. Check the linked source file for current role and authentication requirements.
 
 ## Deployment
 

@@ -2,8 +2,6 @@ import type { NextRequest } from 'next/server'
 import { authorizeUser } from '@/lib/auth-middleware'
 import { POST as register } from '@/app/api/auth/register-user/route'
 import { GET as listUsers } from '@/app/api/admin/users/route'
-import { GET as listMappings } from '@/app/api/admin/cross-app-mappings/route'
-import { DELETE as deleteMapping } from '@/app/api/admin/cross-app-mappings/[id]/route'
 import { POST as grant, PUT as reset } from '@/app/api/admin/credits/[clientId]/route'
 import { GET as queue } from '@/app/api/admin/credits/recharges/route'
 import { PUT as editUser } from '@/app/api/users/[id]/route'
@@ -22,7 +20,6 @@ jest.mock('@/lib/security-middleware', () => ({
 }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
   users: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn(), create: jest.fn(), update: jest.fn() },
-  cross_app_mappings: { findMany: jest.fn(), delete: jest.fn() },
   credit_recharge_requests: { findMany: jest.fn() }, $transaction: jest.fn()
 } }))
 
@@ -42,19 +39,15 @@ beforeEach(() => { jest.clearAllMocks() })
 
 it('rejects missing authorization and explicitly invalid role configuration', async () => {
   expect((await register(request())).status).toBe(401)
-  expect((await listMappings(request())).status).toBe(401)
   expect((await authorizeUser(request('user'), { requiredRole: undefined })).response?.status).toBe(403)
 })
 
 it.each(['child_user', 'user', 'client_admin'])('keeps %s out of platform operations', async role => {
   expect((await register(request(role))).status).toBe(403)
   expect((await listUsers(request(role))).status).toBe(403)
-  expect((await listMappings(request(role))).status).toBe(403)
-  expect((await deleteMapping(request(role), { params: Promise.resolve({ id: 'mapping' }) })).status).toBe(403)
   expect((await queue(request(role))).status).toBe(403)
   expect(db.users.create).not.toHaveBeenCalled()
   expect(db.users.findMany).not.toHaveBeenCalled()
-  expect(db.cross_app_mappings.delete).not.toHaveBeenCalled()
   expect(db.credit_recharge_requests.findMany).not.toHaveBeenCalled()
 })
 

@@ -125,8 +125,6 @@ export const securityConfig = {
   
   // API Security
   api: {
-    requireApiKey: false, // Set to true for external APIs
-    apiKeyHeader: 'X-API-Key',
     maxRequestSize: '10mb',
   }
 };

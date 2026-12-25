@@ -1,12 +1,12 @@
 # Optional order product details
 
-Orders have a nullable `product_details` TEXT column for user-entered product lists, SKUs, quantities and notes. This is separate from the existing `product_description` and structured Catalog `products` fields.
+Orders have a nullable `product_details` TEXT column for user-entered product lists, SKUs, quantities and notes. This is separate from the existing `product_description` and historical structured `products` fields.
 
 - Create Order shows a four-row optional textarea immediately before the COD checkbox.
 - The field accepts up to 2,000 characters. APIs reject non-text or excessive content, normalize CRLF to LF, trim outer whitespace, and store blank text as NULL.
 - Successful creation and Reset Form clear the field. Configuration refresh and AI address extraction preserve it.
 - View Orders displays multiline details and supports editing and clearing them. Editing only this field does not call Delhivery.
-- Customer order history, Excel exports, external order create/list responses and the order-created webhook payload include the field. The webhook payload uses `productDetails`, consistent with its other camelCase keys.
+- Customer order history, Excel exports and the order-created webhook payload include the field. The webhook payload uses `productDetails`, consistent with its other camelCase keys.
 - Standard, thermal, A5 and 4R waybills show Product Details only when populated. Single and bulk printing preserve line breaks and escape user text as plain text. Long text may continue onto additional printed pages; barcodes are not resized to make room.
 
 ## Migration and deployment
@@ -32,6 +32,6 @@ npm test -- --ci --runInBand --watch=false --runTestsByPath \
   src/app/api/__tests__/product-details.test.ts
 ```
 
-These cover optional/clear behavior, validation, tenant/subgroup access, external APIs, escaping, maximum-length content, individual/bulk thermal, A5 and 4R renderers, and preventing carrier calls when Prisma Client or database schema is stale.
+These cover optional/clear behavior, validation, tenant/subgroup access, escaping, maximum-length content, individual/bulk thermal, A5 and 4R renderers, and preventing carrier calls when Prisma Client or database schema is stale.
 
-Local verification also covered actual PostgreSQL create/read/update/clear within a rolled-back transaction; browser creation, edit, clear, reset, Catalog-order editing, Excel export, bulk waybills and mobile layout using mocked APIs; and standard/thermal/A5/4R printed page bounds with long content. After restarting the development server, the real local create/read/update/clear APIs were verified using a temporary test tenant and manual courier, then the test records were removed. No real carrier requests were made by these checks.
+Local verification also covered actual PostgreSQL create/read/update/clear within a rolled-back transaction; browser creation, edit, clear, reset, editing orders with saved line items, Excel export, bulk waybills and mobile layout using mocked APIs; and standard/thermal/A5/4R printed page bounds with long content. After restarting the development server, the real local create/read/update/clear APIs were verified using a temporary test tenant and manual courier, then the test records were removed. No real carrier requests were made by these checks.
