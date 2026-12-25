@@ -3,7 +3,6 @@ import { GET as loadShipment } from '@/app/api/tracking/delhivery/route'
 import { POST as track } from '@/app/api/tracking/route'
 import { POST as refresh } from '@/app/api/orders/refresh-statuses/route'
 import { POST as edit } from '@/app/api/delhivery/update-order/route'
-import { POST as notify } from '@/app/api/webhooks/delhivery/route'
 import { prisma } from '@/lib/prisma'
 import { authorizeUser } from '@/lib/auth-middleware'
 import { getDelhiveryApiKey } from '@/lib/pickup-location-config'
@@ -27,7 +26,6 @@ jest.mock('@/lib/delhivery-tracking', () => ({ delhiveryTrackingService: {
 jest.mock('@/lib/prisma', () => ({ prisma: {
   orders: { findUnique: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), update: jest.fn() },
   pickup_locations: { findMany: jest.fn() }, user_sub_groups: { findFirst: jest.fn() },
-  shopify_orders: { findFirst: jest.fn() }, shopify_integrations: { findMany: jest.fn() }
 } }))
 
 const db = prisma as unknown as Record<string, Record<string, jest.Mock>>
@@ -94,26 +92,6 @@ it('matches a reversed response by waybill across 51 orders, skipping missing an
   const writes = db.orders.updateMany.mock.calls.map(([arg]) => arg)
   expect(writes.filter(w => w.data.tracking_status === 'delivered').map(w => w.where.id)).toEqual([51])
   expect(writes.some(w => [1, 50].includes(w.where.id))).toBe(false)
-})
-
-it('requires authenticated carrier callbacks and a matching stored Shopify link', async () => {
-  const prior = process.env.DELHIVERY_WEBHOOK_SECRET
-  process.env.DELHIVERY_WEBHOOK_SECRET = 'test-secret'
-  try {
-    const body = { tracking_data: { awb: '123', order_id: '987', status: 'shipped' } }
-    expect((await notify(request(body))).status).toBe(401)
-    expect(db.orders.findMany).not.toHaveBeenCalled()
-    db.orders.findMany.mockResolvedValue([{ id: 42, clientId: 'merchant' }])
-    expect((await notify(request(body, 'Bearer test-secret'))).status).toBe(404)
-    expect(db.shopify_orders.findFirst.mock.calls[0][0].where).toEqual({
-      clientId: 'merchant', scan2shipOrderId: 42, shopifyOrderId: '987'
-    })
-    expect(fetch).not.toHaveBeenCalled()
-    expect(db.orders.update).not.toHaveBeenCalled()
-  } finally {
-    if (prior === undefined) delete process.env.DELHIVERY_WEBHOOK_SECRET
-    else process.env.DELHIVERY_WEBHOOK_SECRET = prior
-  }
 })
 
 it('loads authorized shipment events without putting pickup credentials in the URL', async () => {

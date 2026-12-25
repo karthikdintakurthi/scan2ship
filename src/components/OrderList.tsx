@@ -43,14 +43,6 @@ interface Order {
   delhivery_retry_count?: number
   last_delhivery_attempt?: string
   
-  // Shopify integration fields
-  shopify_status?: string
-  shopify_tracking_number?: string
-  shopify_fulfillment_id?: string
-  shopify_api_status?: string
-  shopify_api_error?: string
-  last_shopify_attempt?: string
-  
   // Additional Delhivery fields
   shipment_length?: number
   shipment_breadth?: number
@@ -125,7 +117,6 @@ export default function OrderList() {
   const [imageModalOpen, setImageModalOpen] = useState(false)
   const [selectedImageUrl, setSelectedImageUrl] = useState('')
   const [selectedImageAlt, setSelectedImageAlt] = useState('')
-  const [retrying, setRetrying] = useState<number | null>(null)
 
   const handleImageClick = (imageUrl: string, alt: string) => {
     setSelectedImageUrl(imageUrl)
@@ -629,38 +620,6 @@ export default function OrderList() {
     } finally {
       setLoading(false)
       setTableLoading(false)
-    }
-  }
-
-  const retryDelhiveryOrder = async (orderId: number) => {
-    setRetrying(orderId)
-    try {
-      // Get auth token from localStorage
-      const token = localStorage.getItem('authToken');
-      if (!token) {
-        throw new Error('Authentication token not found. Please log in again.');
-      }
-
-      const response = await fetch(`/api/orders/${orderId}/retry-delhivery`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      
-      if (response.ok) {
-        const result = await response.json()
-        alert(`Success! Waybill: ${result.waybill}`)
-        fetchOrders(currentPage, searchTerm, fromDate, toDate, selectedPickupLocation, selectedCourierService, selectedTrackingStatus, selectedSubGroup) // Refresh the list
-      } else {
-        const error = await response.json()
-        alert(`Failed to retry: ${error.error}`)
-      }
-    } catch (error) {
-      alert('Error retrying order')
-      console.error('Error retrying order:', error)
-    } finally {
-      setRetrying(null)
     }
   }
 
@@ -1360,21 +1319,6 @@ export default function OrderList() {
 
 
 
-
-  const getShopifyStatusBadge = (order: Order) => {
-    switch (order.shopify_status) {
-      case 'fulfilled':
-        return <span className="px-2 py-1 text-xs bg-green-100 text-green-800 rounded">✓ Fulfilled</span>
-      case 'error':
-        return <span className="px-2 py-1 text-xs bg-red-100 text-red-800 rounded">✗ Error</span>
-      case 'pending':
-        return <span className="px-2 py-1 text-xs bg-yellow-100 text-yellow-800 rounded">⏳ Pending</span>
-      case 'synced':
-        return <span className="px-2 py-1 text-xs bg-blue-100 text-blue-800 rounded">🔄 Synced</span>
-      default:
-        return <span className="px-2 py-1 text-xs bg-gray-100 text-gray-600 rounded">❓ Not Connected</span>
-    }
-  }
 
   // Checkbox functions
   const handleSelectAll = () => {
@@ -2733,7 +2677,9 @@ export default function OrderList() {
                   </div>
                   
                   {/* Fulfill Button */}
-                  {!selectedOrder.delhivery_waybill_number && (!selectedOrder.tracking_id || selectedOrder.delhivery_api_status !== 'success') && (
+                  {['booking', 'unconfirmed'].includes(selectedOrder.delhivery_api_status || '') ? (
+                    <p className="mt-3 text-amber-800">Booking pending verification. Check Delhivery before shipping again.</p>
+                  ) : !selectedOrder.delhivery_waybill_number && !selectedOrder.tracking_id && (
                     <div className="mt-4 pt-4 border-t border-gray-200">
                       <button
                         onClick={() => handleFulfillOrder(selectedOrder.id)}

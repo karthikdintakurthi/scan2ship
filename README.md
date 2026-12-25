@@ -1,6 +1,6 @@
 # Scan2Ship
 
-Multi-tenant logistics / shipping SaaS. Merchants create orders, generate courier waybills and labels, track shipments, and pay per order from a credit balance. Integrates with Delhivery (API), DTDC and Shopify.
+Multi-tenant logistics / shipping SaaS. Merchants create orders, generate courier waybills and labels, track shipments, and pay per order from a credit balance. Integrates with Delhivery (API) and DTDC.
 
 - **Stack:** Next.js 15 (App Router) · TypeScript · Prisma 6 · PostgreSQL · Tailwind · deployed on Vercel
 - **Scale:** ~62k LOC, 87 API routes, 27 Prisma models
@@ -44,11 +44,10 @@ Feature-gated — omit them and the corresponding feature is unavailable:
 | Feature | Variables |
 |---|---|
 | AI address parsing | `OPENAI_API_KEY`, `OPENAI_MODEL` |
-| Shopify | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_WEBHOOK_SECRET`, `SHOPIFY_SHOP_NAME`, `SHOPIFY_API_VERSION`, `SHOPIFY_ADMIN_ACCESS_TOKEN` |
-| Delhivery | `DELHIVERY_BASE_URL`, `DELHIVERY_WEBHOOK_SECRET` (per-tenant API keys live in the `pickup_locations` table, not env) |
+| Delhivery | `DELHIVERY_BASE_URL` (per-tenant API keys live in the `pickup_locations` table, not env) |
 | Payments UI | `NEXT_PUBLIC_UPI_ID`, `NEXT_PUBLIC_PAYEE_NAME` |
 
-> **`env-template.env` is incomplete.** 18 variables read by the code are absent from it — notably `ALLOWED_ORIGINS`, the nine `DB_POOL_*`/`DB_*` tuning vars, and the four `*_TIMEOUT` vars. It also lists 7 variables nothing reads (`MAX_FILE_SIZE`, `ALLOWED_FILE_TYPES`, `RATE_LIMIT_WINDOW`, `RATE_LIMIT_MAX_REQUESTS`, `LOG_FILE_PATH`, `SHOPIFY_APP_URL`, `NEXT_TELEMETRY_DISABLED`) — setting those has no effect.
+> **`env-template.env` is incomplete.** 18 variables read by the code are absent from it — notably `ALLOWED_ORIGINS`, the nine `DB_POOL_*`/`DB_*` tuning vars, and the four `*_TIMEOUT` vars. It also lists 6 variables nothing reads (`MAX_FILE_SIZE`, `ALLOWED_FILE_TYPES`, `RATE_LIMIT_WINDOW`, `RATE_LIMIT_MAX_REQUESTS`, `LOG_FILE_PATH`, `NEXT_TELEMETRY_DISABLED`) — setting those has no effect.
 
 ---
 
@@ -71,6 +70,14 @@ prisma/schema.prisma  27 models, 34 migrations
 **Multi-tenancy.** Every tenant is a `clients` row; almost every table carries `clientId`. Isolation is enforced **per query, by hand** — there is no Prisma middleware or RLS enforcing it. Any new query against a tenant-scoped table must include `clientId` in its `where`. Several existing handlers do not; see the audit.
 
 **Auth.** JWT bearer tokens (`src/lib/auth-middleware.ts`). Roles, ascending: `child_user` → `user` → `client_admin` → `super_admin` → `master_admin`. Note `UserRole.ADMIN` appears in several routes but **is not a member of the enum**.
+
+**Shipment booking.** Apply the [booking migration](prisma/migrations/20261224190000_shipment_bookings/migration.sql) before serving the new app. Regenerate Prisma Client and restart existing workers. Disable the old booking routes during cutover so old workers cannot bypass the guard. The migration adds one table and retains all existing data.
+
+`POST /api/orders` requires an `Idempotency-Key`. Send a unique UUID per new order and reuse it on retries with the same signed-in account and payload. The form keeps the key in the current tab until success or an explicit reset. After a lost response, check View Orders and retry with the same key. Different keys represent separate orders. Manual tracking numbers are also checked within the client and courier, including across DTDC variants.
+
+An unconfirmed booking requires courier verification. Never reset the key or rebook to work around a timeout. Compare the stored reference and AWB with the courier dashboard. If a saved carrier result is awaiting settlement, replay the original request to finish saving without contacting the carrier. A `processing` or `unconfirmed` submission or a delayed order stuck in `booking` or `unconfirmed` requires manual reconciliation. No automatic expiry releases it.
+
+The PostgreSQL tests in `src/lib/__tests__/shipment-booking.postgres.test.ts` use mocked carriers. Set `BOOKING_TEST_DATABASE_URL` to a disposable local database named `scan2ship_booking_<suffix>` with migrations applied. The tests create synthetic data and never use the application database URL.
 
 **Credits.** One credit per order by default (`CREDIT_COSTS` in `src/lib/credit-service.ts`). Balances live in `client_credits`, with a `credit_transactions` ledger.
 

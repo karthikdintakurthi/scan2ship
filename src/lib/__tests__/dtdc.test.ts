@@ -119,7 +119,7 @@ describe('DTDC booking', () => {
       return sendBooking(account, payload, 'test')
     }
     await expect(respond([item])).resolves.toBe('ABC')
-    await expect(respond([{ ...item, success: false }])).rejects.toMatchObject({ status: 422 })
+    await expect(respond([{ ...item, success: false }])).rejects.toThrow('Conflicting DTDC response')
     await expect(respond([{ ...item, customer_reference_number: 'other' }])).rejects.toThrow()
     await expect(respond([{ ...item, reference_number: '' }])).rejects.toThrow()
     await expect(respond([])).rejects.toThrow()

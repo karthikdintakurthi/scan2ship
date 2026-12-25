@@ -24,7 +24,7 @@ Reviewed 16 December 2026 against commit `2ca25b3`. The DTDC contracts below com
 
 **Recommendation** — Pilot API booking for one merchant, one pickup location and one confirmed service. Keep the existing manual slip mode as the default for `dtdc`, `dtdc_cod` and `dtdc_plus`. Save the selected mode and carrier account on each shipment so future settings changes cannot convert historical slips into API bookings.
 
-Start with domestic, forward, single-parcel orders entered in Scan2Ship. Include prepaid and contract-approved COD, official PDF labels, explicit cancellation and tracking on demand. Add scheduled tracking after DTDC confirms quotas. Defer multi-piece, reverse, international and automatic partner/Shopify booking until their inputs and workflows are covered. The four guides do not describe pickup scheduling, rates or pincode serviceability.
+Start with domestic, forward, single-parcel orders entered in Scan2Ship. Include prepaid and contract-approved COD, official PDF labels, explicit cancellation and tracking on demand. Add scheduled tracking after DTDC confirms quotas. Defer multi-piece, reverse, international and automatic partner booking until their inputs and workflows are covered. The four guides do not describe pickup scheduling, rates or pincode serviceability.
 
 ## 1. What DTDC provides
 
@@ -84,7 +84,7 @@ The current [order form](../../src/components/OrderForm.tsx) records grams and i
 - In [OrderForm](../../src/components/OrderForm.tsx) and [settings](../../src/app/settings/page.tsx), gate slip autofill, post-submit consumption and reset logic by mode. Hide manual tracking input in API mode. In [POST /api/orders](../../src/app/api/orders/route.ts), resolve the mode again, allowlist request fields and reject supplied AWBs for automatic allocation.
 - Save the order, unique submission key, pending shipment and a credit reservation atomically. Claim the booking once, then call DTDC outside the transaction. On matched success, persist the AWB, set `tracking_status` to `manifested`, finalize one charge and trigger downstream inventory work once. On confirmed rejection release the reservation and allow correction. Align the reservation policy with the existing per-order ledger before rollout.
 - On timeout, malformed success or a lost database write, mark the attempt for reconciliation. Recover stale in-progress attempts. Show “Check booking” and block resubmission, slip fallback and deletion. Reconcile by verified reference lookup or carrier support. An empty tracking response alone cannot prove that booking failed. Retry only after absence is confirmed.
-- Guard [external orders](../../src/app/api/external/orders/route.ts), [Shopify conversion](../../src/app/api/shopify/webhooks/route.ts) and [fulfillment](../../src/app/api/orders/[id]/fulfill/route.ts) against bypassing this logic or sending DTDC orders to Delhivery. Normalize service names to codes. Until supported, hold imported API orders for review or reject unsupported submissions explicitly.
+- Guard [fulfillment](../../src/app/api/orders/[id]/fulfill/route.ts) against bypassing this logic or sending DTDC orders to Delhivery. Normalize service names to codes. Until supported, hold imported API orders for review or reject unsupported submissions explicitly.
 
 ### C. Official labels and cancellation
 

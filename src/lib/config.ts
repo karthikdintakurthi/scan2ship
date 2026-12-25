@@ -25,7 +25,6 @@ const serverConfig = {
   },
   delhivery: {
     baseUrl: process.env.DELHIVERY_BASE_URL || 'https://track.delhivery.com',
-    webhookSecret: process.env.DELHIVERY_WEBHOOK_SECRET,
   },
   openai: {
     apiKey: process.env.OPENAI_API_KEY,

@@ -35,6 +35,11 @@
       "key": "order_id",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "submission_key",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -249,6 +254,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{submission_key}}",
+                "description": "Set a new UUID per order and reuse it when retrying the same submission."
               }
             ],
             "body": {
@@ -269,7 +279,7 @@
                 "orders"
               ]
             },
-            "description": "**`POST /api/orders`**\n\nBearer JWT required. Minimum role: `child_user`.\n\nSource: `src/app/api/orders/route.ts`"
+            "description": "**`POST /api/orders`**\n\nBearer JWT required. Minimum role: `child_user`.\n\nSource: `src/app/api/orders/route.ts`\n\nSet `submission_key` to one unique value per order. Keep it unchanged across retries."
           }
         },
         {
@@ -308,7 +318,7 @@
                 }
               ]
             },
-            "description": "**`POST /api/orders/[id]/fulfill`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/orders/[id]/fulfill/route.ts`"
+            "description": "**`POST /api/orders/[id]/fulfill`**\n\nBearer JWT required. Minimum role `child_user` with write access. Check the shipment before retrying an unconfirmed booking.\n\nSource: `src/app/api/orders/[id]/fulfill/route.ts`"
           }
         },
         {
@@ -779,7 +789,7 @@
     },
     {
       "name": "Courier Services",
-      "description": "7 endpoints",
+      "description": "5 endpoints",
       "item": [
         {
           "name": "Create Courier Services",
@@ -1135,163 +1145,8 @@
       ]
     },
     {
-      "name": "Shopify",
-      "description": "5 endpoints",
-      "item": [
-        {
-          "name": "Create Shopify / Auth",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"code\": \"\",\n  \"state\": \"Telangana\",\n  \"shop\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/shopify/auth",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "shopify",
-                "auth"
-              ]
-            },
-            "description": "**`POST /api/shopify/auth`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/shopify/auth/route.ts`"
-          }
-        },
-        {
-          "name": "Create Shopify / Webhooks",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{}"
-            },
-            "url": {
-              "raw": "{{base_url}}/shopify/webhooks",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "shopify",
-                "webhooks"
-              ]
-            },
-            "description": "**`POST /api/shopify/webhooks`**\n\nShopify HMAC signature verification (`X-Shopify-Hmac-Sha256`).\n\nSource: `src/app/api/shopify/webhooks/route.ts`"
-          }
-        },
-        {
-          "name": "Get Shopify / Auth",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/shopify/auth?client_id=&shop=&redirect_uri=",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "shopify",
-                "auth"
-              ],
-              "query": [
-                {
-                  "key": "client_id",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "shop",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "redirect_uri",
-                  "value": "",
-                  "disabled": true
-                }
-              ]
-            },
-            "description": "**`GET /api/shopify/auth`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/shopify/auth/route.ts`"
-          }
-        },
-        {
-          "name": "Get Shopify / Config",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/shopify/config",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "shopify",
-                "config"
-              ]
-            },
-            "description": "**`GET /api/shopify/config`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/shopify/config/route.ts`"
-          }
-        },
-        {
-          "name": "Update Shopify / Config",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"autoCreateOrders\": \"\",\n  \"webhookSecret\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/shopify/config",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "shopify",
-                "config"
-              ]
-            },
-            "description": "**`PUT /api/shopify/config`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/shopify/config/route.ts`"
-          }
-        }
-      ]
-    },
-    {
       "name": "Webhooks",
-      "description": "7 endpoints",
+      "description": "6 endpoints",
       "item": [
         {
           "name": "Create Webhooks",
@@ -1322,38 +1177,6 @@
               ]
             },
             "description": "**`POST /api/webhooks`**\n\nBearer JWT required. Minimum role: `user`.\n\nSource: `src/app/api/webhooks/route.ts`"
-          }
-        },
-        {
-          "name": "Create Webhooks / Delhivery",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              },
-              "raw": "{\n  \"tracking_data\": \"\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/webhooks/delhivery",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "webhooks",
-                "delhivery"
-              ]
-            },
-            "description": "**`POST /api/webhooks/delhivery`**\n\n**⚠️ No authentication.** Either public by design (login, webhooks) or an unintended gap — see docs/audits/FULL_APP_AUDIT_2026-08-08.md.\n\nSource: `src/app/api/webhooks/delhivery/route.ts`"
           }
         },
         {
@@ -2017,7 +1840,7 @@
     },
     {
       "name": "Admin",
-      "description": "37 endpoints",
+      "description": "29 endpoints",
       "item": [
         {
           "name": "Create Admin / Clients",
@@ -3268,7 +3091,7 @@
     },
     {
       "name": "Debug & Test (should not exist in production)",
-      "description": "9 endpoints",
+      "description": "8 endpoints",
       "item": [
         {
           "name": "Create Cache / Clear",

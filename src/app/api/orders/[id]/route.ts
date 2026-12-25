@@ -119,7 +119,7 @@ export async function PUT(
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     const where = await orderAccessWhere(orderId, authResult.user!);
-    const existing = await prisma.orders.findUnique({ where, select: { id: true, courier_service: true, tracking_id: true, pickup_location: true } });
+    const existing = await prisma.orders.findUnique({ where, select: { id: true, courier_service: true, tracking_id: true, pickup_location: true, delhivery_api_status: true, updated_at: true } });
     if (!existing) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
@@ -128,13 +128,19 @@ export async function PUT(
         (['courier_service', 'tracking_id', 'pickup_location'] as const).some(k => k in body && existing[k] !== body[k])) {
       return NextResponse.json({ error: 'The DTDC carrier, pickup and AWB are set at booking.' }, { status: 409 });
     }
+    if (existing.delhivery_api_status === 'booking' || existing.delhivery_api_status === 'unconfirmed') {
+      return NextResponse.json({ error: 'Verify the pending Delhivery booking before editing this order.' }, { status: 409 });
+    }
     const order = await prisma.orders.update({
-      where,
+      where: { ...where, updated_at: existing.updated_at, delhivery_api_status: existing.delhivery_api_status },
       data: { ...body, updated_at: new Date() }
     })
 
     return NextResponse.json(order)
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
+      return NextResponse.json({ error: 'The order changed. Refresh before editing.' }, { status: 409 });
+    }
     console.error('❌ [API_ORDERS_PUT] Error updating order:', error)
     console.error('❌ [API_ORDERS_PUT] Error details:', {
       message: error instanceof Error ? error.message : 'Unknown error',

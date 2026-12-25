@@ -1,5 +1,6 @@
 import { postCancellation, type CancellationResult } from './carrier-cancellation'
 import { shipmentDimensionCm } from './shipment-dimensions'
+import { BookingError } from './booking-error'
 
 interface DelhiveryCreateOrderRequest {
   waybill?: string; // Can be empty/null when creating new order
@@ -104,7 +105,7 @@ export class DelhiveryService {
       return result;
     } catch (error) {
       console.error('❌ Delhivery API request failed');
-      if (retryCount < this.maxRetries) {
+      if ((options.method ?? 'GET') === 'GET' && retryCount < this.maxRetries) {
         console.log(`🔄 Retrying Delhivery API request... (${retryCount + 1}/${this.maxRetries})`);
         await new Promise(resolve => setTimeout(resolve, 1000 * (retryCount + 1))); // Exponential backoff
         return this.makeRequest(endpoint, options, apiKey, retryCount + 1);
@@ -128,7 +129,7 @@ export class DelhiveryService {
       const apiKey = await getDelhiveryApiKey(orderData.pickup_location, clientId);
       
       if (!apiKey) {
-        throw new Error(`No Delhivery API key found for pickup location: ${orderData.pickup_location}${clientId ? ` and client: ${clientId}` : ''}. Please configure the API key in the client settings for this pickup location.`);
+        throw new BookingError('Configure the Delhivery API key for this pickup location before booking.', 422);
       }
       
       // Helper function to sanitize text fields for JSON and Delhivery API
@@ -209,6 +210,8 @@ export class DelhiveryService {
 
       const response = await this.makeRequest('/api/cmu/create.json', {
         method: 'POST',
+        signal: AbortSignal.timeout(12000),
+        redirect: 'error',
         headers: {
           'Accept': 'application/json',
           'Content-Type': 'application/x-www-form-urlencoded'
@@ -217,7 +220,8 @@ export class DelhiveryService {
       }, apiKey);
 
       // Check if the API call was successful
-      if (response.success === false || response.error === true) {
+      const packages = Array.isArray(response?.packages) ? response.packages : [];
+      if (response.success === false || response.error === true || packages[0]?.status === 'Fail') {
         let errorMessage = 'Delhivery API returned an error';
         let detailedError = '';
         
@@ -245,13 +249,20 @@ export class DelhiveryService {
           errorMessage = `Delhivery API Error: ${detailedError}`;
         }
         
-        throw new Error(errorMessage);
+        // A contradictory response or duplicate reference can indicate a live shipment.
+        if (packages.some((p: { waybill?: string }) => p?.waybill) || /already|duplicate|exists/i.test(errorMessage)) {
+          throw new Error('Conflicting booking response');
+        }
+        if (packages.length === 1 && packages[0]?.status === 'Fail') {
+          throw new BookingError(errorMessage, 422);
+        }
+        throw new Error('Unconfirmed booking response');
       }
       
       // Extract waybill number and order ID from packages array
       let waybillNumber = '';
       let orderId = '';
-      if (response.packages && response.packages.length > 0) {
+      if (packages.length === 1) {
         const packageInfo = response.packages[0];
         waybillNumber = packageInfo.waybill || '';
         orderId = packageInfo.refnum || '';

@@ -1,8 +1,8 @@
-import { BookingError, createDtdcOrder } from '@/lib/dtdc/booking';
+import { BookingError } from '@/lib/booking-error';
+import { submitOrder } from '@/lib/shipment-booking';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { DelhiveryService } from '@/lib/delhivery';
-import { generateReferenceNumber, formatReferenceNumber, generateReferenceNumberWithPrefix, formatReferenceNumberWithPrefix } from '@/lib/reference-number';
+import { generateReferenceNumberWithPrefix, formatReferenceNumberWithPrefix } from '@/lib/reference-number';
 import AnalyticsService from '@/lib/analytics-service';
 import { CreditService } from '@/lib/credit-service';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -10,8 +10,6 @@ import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware'
 import { WebhookService } from '@/lib/webhook-service';
 import { deleteOrders } from './delete-orders';
 import { normalizeProductDetails } from '@/lib/product-details';
-
-const delhiveryService = new DelhiveryService();
 
 // Authentication handled by centralized middleware
 
@@ -46,7 +44,12 @@ export async function POST(request: NextRequest) {
 
     const { client, user } = auth;
     const orderData = await request.json();
-    const isDtdcApi = typeof orderData.courier_service === 'string' && orderData.courier_service.trim().toLowerCase() === 'dtdc_api';
+    if (typeof orderData?.courier_service !== 'string' || !orderData.courier_service.trim() ||
+        (orderData.skip_tracking != null && typeof orderData.skip_tracking !== 'boolean')) {
+      return NextResponse.json({ error: 'Invalid courier or tracking option.' }, { status: 400 });
+    }
+    orderData.courier_service = orderData.courier_service.trim();
+    const isDtdcApi = orderData.courier_service.toLowerCase() === 'dtdc_api';
     if (isDtdcApi) {
       orderData.courier_service = 'dtdc_api';
       orderData.is_cod ??= false;
@@ -62,19 +65,12 @@ export async function POST(request: NextRequest) {
 
     console.log('📦 [API_ORDERS_POST] Creating order for client ID:', client.id);
 
-    // DTDC checks and reserves credits atomically after looking up replayed submissions.
     const orderCreditCost = CreditService.getCreditCost('ORDER');
-    if (!isDtdcApi && !await CreditService.hasSufficientCredits(client.id, orderCreditCost)) {
-      return NextResponse.json({ 
-        error: 'Insufficient credits',
-        details: `Order creation requires ${orderCreditCost} credits. Please contact your administrator to add more credits.`
-      }, { status: 402 });
-    }
 
     // Verify the running client and database before any billable carrier call.
     // A dev server can retain an old Prisma instance after client regeneration.
     try {
-      if (!prisma.orders.fields?.product_details) {
+      if (!prisma.orders.fields?.product_details || !prisma.shipment_bookings) {
         throw new Error('Prisma Client is stale: regenerate it and restart the server');
       }
       await prisma.orders.findFirst({
@@ -160,37 +156,38 @@ export async function POST(request: NextRequest) {
       referenceNumber = formatReferenceNumberWithPrefix(
         orderData.reference_number.trim(), 
         orderData.mobile,
-        clientOrderConfig?.enableReferencePrefix ?? true,
-        clientOrderConfig?.referencePrefix ?? 'REF'
+        clientOrderConfig?.enableReferencePrefix ?? true
       );
     } else {
       // Auto-generate reference number with prefix configuration
       referenceNumber = generateReferenceNumberWithPrefix(
         orderData.mobile,
-        clientOrderConfig?.enableReferencePrefix ?? true,
-        clientOrderConfig?.referencePrefix ?? 'REF'
+        clientOrderConfig?.enableReferencePrefix ?? true
       );
     }
 
-    // Convert string values to appropriate data types and map fields
-    const processedOrderData = {
-      ...orderData,
+    // Allow only order fields. Booking state, IDs, relations and wallet data are server-owned.
+    const fields = [
+      'name', 'mobile', 'phone', 'address', 'city', 'state', 'country', 'pincode', 'courier_service',
+      'pickup_location', 'reseller_name', 'reseller_mobile', 'is_cod', 'product_description', 'product_details',
+      'shipment_length', 'shipment_breadth', 'shipment_height', 'return_address', 'return_pincode',
+      'fragile_shipment', 'seller_name', 'seller_address', 'seller_gst', 'invoice_number', 'commodity_value',
+      'tax_value', 'category_of_goods', 'vendor_pickup_location', 'hsn_code', 'seller_cst_no', 'seller_tin',
+      'invoice_date', 'return_reason', 'ewbn', 'products'
+    ];
+    const processedOrderData: any = {
+      ...Object.fromEntries(fields.filter(k => k in orderData).map(k => [k, orderData[k]])),
       package_value: parseFloat(orderData.package_value) || 0,
       weight: parseFloat(orderData.weight) || 0,
       total_items: parseInt(orderData.total_items) || 1,
       cod_amount: orderData.cod_amount ? parseFloat(orderData.cod_amount) : null,
-      tracking_id: orderData.waybill || orderData.tracking_id || null, // Map waybill to tracking_id
+      tracking_id: String(orderData.waybill || orderData.tracking_id || '').trim() || null,
       reference_number: referenceNumber,
       clientId: client.id,
       created_at: new Date(),
       updated_at: new Date()
     };
 
-    // Remove fields that are not in the database schema
-    delete processedOrderData.waybill;
-    delete processedOrderData.creationPattern;
-    delete processedOrderData.skip_tracking;
-    
     // Handle products field - convert to JSON if present
     if (orderData.products && Array.isArray(orderData.products)) {
 
@@ -213,103 +210,21 @@ export async function POST(request: NextRequest) {
       console.log('📋 [API_ORDERS_POST] Using custom from address for courier:', orderData.courier_service);
     }
 
-    // Log the processed data for debugging
-
-
-    // Handle Delhivery API call first if courier service is Delhivery (case-insensitive) and skip_tracking is not enabled
-    let delhiveryResponse = null;
-    if (orderData.courier_service && typeof orderData.courier_service === 'string' && orderData.courier_service.toLowerCase() === 'delhivery' && !orderData.skip_tracking) {
-      try {
-        console.log('🚚 [API_ORDERS_POST] Calling Delhivery API before creating order');
-
-        console.log('🚚 [API_ORDERS_POST] Pickup location:', processedOrderData.pickup_location);
-        
-        // Create a temporary order object for Delhivery API call
-        const tempOrder = {
-          ...processedOrderData,
-          id: 0 // Temporary ID for API call
-        };
-        
-        delhiveryResponse = await delhiveryService.createOrder(tempOrder);
-
-        
-        if (!delhiveryResponse.success) {
-          console.log('❌ [API_ORDERS_POST] Delhivery API failed, not creating order');
-          return NextResponse.json({
-            success: false,
-            error: 'Delhivery API failed',
-            details: delhiveryResponse.error || 'Failed to create order with Delhivery',
-            delhiveryError: delhiveryResponse.error
-          }, { status: 400 });
-        }
-        
-        console.log('✅ [API_ORDERS_POST] Delhivery API succeeded, proceeding with order creation');
-      } catch (error) {
-        console.error('❌ [API_ORDERS_POST] Delhivery API error:', error);
-        console.error('❌ [API_ORDERS_POST] Error details:', {
-          message: error instanceof Error ? error.message : 'Unknown error',
-          stack: error instanceof Error ? error.stack : undefined
-        });
-        
-        return NextResponse.json({
-          success: false,
-          error: 'Delhivery API failed',
-          details: error instanceof Error ? error.message : 'Unknown error occurred while creating order with Delhivery'
-        }, { status: 400 });
-      }
-    } else {
-      if (orderData.courier_service && typeof orderData.courier_service === 'string' && orderData.courier_service.toLowerCase() === 'delhivery' && orderData.skip_tracking) {
-        console.log('📝 [API_ORDERS_POST] Skipping Delhivery API - skip_tracking enabled for Delhivery order');
-      } else {
-        console.log('📝 [API_ORDERS_POST] Skipping Delhivery API for courier service:', orderData.courier_service);
-      }
-    }
-
-    // Create order with client ID (only if Delhivery succeeded or not required)
-    // Set tracking_status to 'pending' if no tracking ID is assigned
-    const orderDataToCreate = {
+    const { order, replay } = await submitOrder(user, {
       ...processedOrderData,
-      created_by: user.id, // Track who created this order
-      sub_group: subGroupName, // Track which sub-group the user belongs to
+      created_by: user.id,
+      sub_group: subGroupName,
       tracking_status: processedOrderData.tracking_id ? null : 'pending'
-    };
-    
-    const dtdc = isDtdcApi
-      ? await createDtdcOrder(user, orderDataToCreate, request.headers.get('Idempotency-Key'), orderCreditCost, orderData.dtdcProduction)
-      : null;
-    const order = dtdc?.order ?? await prisma.orders.create({ data: orderDataToCreate });
-    if (dtdc?.replay) {
+    }, request.headers.get('Idempotency-Key'), orderCreditCost, {
+      skipTracking: orderData.skip_tracking === true,
+      customReference: orderData.reference_number?.trim() || undefined,
+      production: orderData.dtdcProduction
+    });
+    if (replay) {
       return NextResponse.json({ success: true, replay: true, order: {
-        id: order.id, orderNumber: 'ORDER-' + order.id, referenceNumber: order.reference_number, trackingId: order.tracking_id
+        id: order.id, orderNumber: 'ORDER-' + order.id, referenceNumber: order.reference_number,
+        trackingId: order.tracking_id, delhiveryStatus: order.delhivery_api_status
       } });
-    }
-
-    console.log('✅ [API_ORDERS_POST] Order created successfully:', order.id);
-
-    // Update order with Delhivery data if available
-    if (delhiveryResponse && delhiveryResponse.success) {
-      await prisma.orders.update({
-        where: { id: order.id },
-        data: {
-          delhivery_waybill_number: delhiveryResponse.waybill_number,
-          delhivery_order_id: delhiveryResponse.order_id,
-          delhivery_api_status: 'success',
-          tracking_status: 'manifested',
-          tracking_id: delhiveryResponse.waybill_number,
-          last_delhivery_attempt: new Date()
-        }
-      });
-      
-      console.log('✅ [API_ORDERS_POST] Delhivery data updated in order');
-    }
-
-    // DTDC saves the order and debit atomically.
-    if (!dtdc) {
-      try {
-        await CreditService.deductOrderCredits(client.id, user.id, order.id);
-      } catch (creditError) {
-        console.error('❌ [API_ORDERS_POST] Failed to deduct credits:', creditError);
-      }
     }
 
     // Track order creation analytics
@@ -345,49 +260,38 @@ export async function POST(request: NextRequest) {
       console.warn('⚠️ [API_ORDERS_POST] Failed to track order analytics:', analyticsError);
     }
 
-    // Fetch updated order data to get latest tracking number
-    const updatedOrder = await prisma.orders.findUnique({
-      where: { id: order.id }
-    });
-
-    if (!updatedOrder) {
-      console.error('❌ [API_ORDERS_POST] Failed to fetch updated order data');
-      return NextResponse.json({ error: 'Failed to fetch updated order data' }, { status: 500 });
-    }
-
-
     // Trigger webhooks for order creation
     try {
       console.log('🔗 [API_ORDERS_POST] Triggering webhooks for order creation');
       
       const webhookData = {
         order: {
-          id: updatedOrder.id,
-          orderNumber: `ORDER-${updatedOrder.id}`,
-          referenceNumber: updatedOrder.reference_number,
-          trackingId: updatedOrder.tracking_id,
-          name: updatedOrder.name,
-          mobile: updatedOrder.mobile,
-          address: updatedOrder.address,
-          city: updatedOrder.city,
-          state: updatedOrder.state,
-          country: updatedOrder.country,
-          pincode: updatedOrder.pincode,
-          courierService: updatedOrder.courier_service,
-          pickupLocation: updatedOrder.pickup_location,
-          packageValue: updatedOrder.package_value,
-          productDetails: updatedOrder.product_details,
-          weight: updatedOrder.weight,
-          totalItems: updatedOrder.total_items,
-          isCod: updatedOrder.is_cod,
-          codAmount: updatedOrder.cod_amount,
-          resellerName: updatedOrder.reseller_name,
-          resellerMobile: updatedOrder.reseller_mobile,
-          createdAt: updatedOrder.created_at,
-          updatedAt: updatedOrder.updated_at,
-          delhiveryWaybillNumber: updatedOrder.delhivery_waybill_number,
-          delhiveryOrderId: updatedOrder.delhivery_order_id,
-          delhiveryApiStatus: updatedOrder.delhivery_api_status
+          id: order.id,
+          orderNumber: `ORDER-${order.id}`,
+          referenceNumber: order.reference_number,
+          trackingId: order.tracking_id,
+          name: order.name,
+          mobile: order.mobile,
+          address: order.address,
+          city: order.city,
+          state: order.state,
+          country: order.country,
+          pincode: order.pincode,
+          courierService: order.courier_service,
+          pickupLocation: order.pickup_location,
+          packageValue: order.package_value,
+          productDetails: order.product_details,
+          weight: order.weight,
+          totalItems: order.total_items,
+          isCod: order.is_cod,
+          codAmount: order.cod_amount,
+          resellerName: order.reseller_name,
+          resellerMobile: order.reseller_mobile,
+          createdAt: order.created_at,
+          updatedAt: order.updated_at,
+          delhiveryWaybillNumber: order.delhivery_waybill_number,
+          delhiveryOrderId: order.delhivery_order_id,
+          delhiveryApiStatus: order.delhivery_api_status
         },
         client: {
           id: client.id,
@@ -398,7 +302,7 @@ export async function POST(request: NextRequest) {
       };
 
       // Trigger webhook asynchronously to not block the response
-      WebhookService.triggerWebhooks('order.created', webhookData, client.id, updatedOrder.id)
+      WebhookService.triggerWebhooks('order.created', webhookData, client.id, order.id)
         .then(() => {
           console.log('✅ [API_ORDERS_POST] Webhooks triggered successfully');
         })

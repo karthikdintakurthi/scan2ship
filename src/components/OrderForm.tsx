@@ -37,7 +37,7 @@ interface AddressFormData {
 }
 
 export default function OrderForm() {
-  const { refreshCredits, currentClient } = useAuth();
+  const { refreshCredits, currentClient, currentUser } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false)
   const [currentStep, setCurrentStep] = useState<'idle' | 'creating' | 'completed'>('idle')
   const [error, setError] = useState('')
@@ -85,7 +85,14 @@ export default function OrderForm() {
     product_details: '',
     skip_tracking: false
   })
-  const dtdcSubmission = useRef('')
+  const submission = useRef('')
+  const submitting = useRef(false)
+  const storageKey = 'order-submission:' + currentClient?.id + ':' + currentUser?.id
+
+  function clearSubmission() {
+    submission.current = ''
+    sessionStorage.removeItem(storageKey)
+  }
   const isDtdcApi = formData.courier_service === 'dtdc_api'
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   
@@ -441,7 +448,7 @@ export default function OrderForm() {
       
       // Add the tracking number to used section
       const usedNumbers = used.split(',').map((num: string) => num.trim()).filter(Boolean)
-      usedNumbers.push(trackingNumber)
+      if (!usedNumbers.includes(trackingNumber)) usedNumbers.push(trackingNumber)
       const newUsed = usedNumbers.join(', ')
 
       // Update the DTDC slips configuration
@@ -826,6 +833,16 @@ export default function OrderForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submitting.current) return
+    submitting.current = true
+    try {
+      await submitOrder()
+    } finally {
+      submitting.current = false
+    }
+  }
+
+  const submitOrder = async () => {
     
     if (!selectedPickupLocation || (isDtdcApi && !dtdcPickup)) {
       setError('Please select an available pickup location first')
@@ -971,11 +988,13 @@ export default function OrderForm() {
         throw new Error('Authentication token not found. Please log in again.');
       }
 
-      if (isDtdcApi && !dtdcSubmission.current) dtdcSubmission.current = crypto.randomUUID()
+      // Keep the same key through a lost response or tab reload. No address data is stored.
+      submission.current ||= sessionStorage.getItem(storageKey) || crypto.randomUUID()
+      sessionStorage.setItem(storageKey, submission.current)
       const response = await fetch('/api/orders', {
         method: 'POST',
         headers: {
-          ...(isDtdcApi ? { 'Idempotency-Key': dtdcSubmission.current } : {}),
+          'Idempotency-Key': submission.current,
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
@@ -985,19 +1004,12 @@ export default function OrderForm() {
       const result = await response.json()
       
       if (!response.ok) {
-        // Handle specific Delhivery API errors
-        if (result.error === 'Delhivery API failed') {
-          const errorMessage = result.details || result.delhiveryError || 'Delhivery API failed. Please check your pickup location configuration and try again.';
-          throw new Error(`Delhivery Error: ${errorMessage}`);
-        }
-        
-        // Handle other API errors
         throw new Error(result.error || result.details || 'Failed to create order')
       }
       
       if (result.success) {
         setCurrentStep('completed')
-        dtdcSubmission.current = ''
+        clearSubmission()
         setSuccess(isDtdcApi
           ? `DTDC booked · AWB ${result.order.trackingId} · Order ${result.order.referenceNumber}`
           : `Order created successfully! Order Number: ${result.order.referenceNumber}`)
@@ -1008,7 +1020,7 @@ export default function OrderForm() {
         // Move used DTDC tracking number from unused to used section if applicable
         const courierService = formData.courier_service && typeof formData.courier_service === 'string' ? formData.courier_service.toLowerCase() : '';
         if ((courierService === 'dtdc' || courierService === 'dtdc_cod' || courierService === 'dtdc_plus') && formData.tracking_number.trim()) {
-          await moveDtdcTrackingNumberToUsed(formData.tracking_number, courierService)
+          await moveDtdcTrackingNumberToUsed(formData.tracking_number.trim(), courierService)
         }
         
         // Scroll to top of the page for better UX when entering next order
@@ -1077,7 +1089,11 @@ export default function OrderForm() {
   }
 
   const resetForm = () => {
-    dtdcSubmission.current = ''
+    if (submitting.current) return
+    if (sessionStorage.getItem(storageKey) && !window.confirm(
+      'Check View Orders and the courier before starting a new shipment. Discard this submission and reset the form?'
+    )) return
+    clearSubmission()
     // Scroll to top of the page for better UX
     window.scrollTo({ top: 0, behavior: 'smooth' })
     

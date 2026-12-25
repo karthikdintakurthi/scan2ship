@@ -1,4 +1,6 @@
 import type { NextRequest } from 'next/server'
+import { BookingError } from '@/lib/booking-error'
+import { POST as retry } from '@/app/api/orders/[id]/retry-delhivery/route'
 import { POST } from '@/app/api/orders/[id]/fulfill/route'
 import { authorizeUser } from '@/lib/auth-middleware'
 import { delhiveryService } from '@/lib/delhivery'
@@ -21,9 +23,7 @@ jest.mock('@/lib/auth-middleware', () => ({
 jest.mock('@/lib/delhivery', () => ({ delhiveryService: { createOrder: jest.fn() } }))
 jest.mock('@/lib/webhook-service', () => ({ WebhookService: { triggerWebhooks: jest.fn() } }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
-  orders: { findUnique: jest.fn(), update: jest.fn() },
-  shopify_orders: { findFirst: jest.fn(), update: jest.fn() },
-  shopify_integrations: { findMany: jest.fn() }
+  orders: { updateMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
 } }))
 
 const db = prisma as unknown as Record<string, Record<string, jest.Mock>>
@@ -32,7 +32,6 @@ const order = { id: 42, clientId: user.clientId, courier_service: 'Delhivery', d
 const booking = { success: true, waybill_number: '123456', order_id: 'REF42' }
 const saved = { tracking_id: '123456', delhivery_waybill_number: '123456', delhivery_order_id: 'REF42',
   delhivery_api_status: 'success', tracking_status: 'manifested', delhivery_api_error: null }
-const linked = { id: 'link', shopifyOrderId: '987', syncData: { shop: { domain: 'shop.example' } } }
 
 function fulfill() {
   return POST({} as NextRequest, { params: Promise.resolve({ id: '42' }) })
@@ -41,14 +40,14 @@ function fulfill() {
 beforeEach(() => {
   jest.resetAllMocks()
   ;(authorizeUser as jest.Mock).mockResolvedValue({ user })
+  db.orders.updateMany.mockResolvedValue({ count: 1 })
   db.orders.findUnique.mockResolvedValue(order)
   db.orders.update.mockImplementation(async ({ data }) => ({ ...order, ...data }))
-  db.shopify_orders.findFirst.mockResolvedValue(null)
   jest.mocked(delhiveryService.createOrder).mockResolvedValue(booking)
   jest.mocked(WebhookService.triggerWebhooks).mockResolvedValue(undefined)
 })
 
-it('saves a manual waybill and checks the correct Shopify link even for non-Shopify orders', async () => {
+it('saves a manual waybill', async () => {
   const response = await fulfill()
   expect(response.status).toBe(200)
   expect(await response.json()).toMatchObject({ success: true, trackingId: '123456', waybillNumber: '123456' })
@@ -56,48 +55,19 @@ it('saves a manual waybill and checks the correct Shopify link even for non-Shop
   expect(db.orders.update).toHaveBeenCalledTimes(1)
   const data = db.orders.update.mock.calls[0][0].data
   expect(data).toMatchObject(saved)
-  expect(data).not.toHaveProperty('shopify_status')
-  expect(db.shopify_orders.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-    where: { clientId: user.clientId, scan2shipOrderId: 42 }
-  }))
   expect(fetch).not.toHaveBeenCalled()
   expect(WebhookService.triggerWebhooks).toHaveBeenCalledWith('order.fulfilled', expect.anything(), user.clientId, 42)
 })
 
-it('returns the saved waybill even if Shopify lookup and webhook dispatch throw', async () => {
-  db.shopify_orders.findFirst.mockRejectedValue(new Error('lookup unavailable'))
+it('returns the saved waybill even if webhook dispatch throws', async () => {
   jest.mocked(WebhookService.triggerWebhooks).mockRejectedValue(new Error('webhook unavailable'))
   const response = await fulfill()
   expect(response.status).toBe(200)
   expect(await response.json()).toMatchObject({ success: true, trackingId: '123456', warnings: [
-    expect.stringMatching(/Shopify/), expect.stringMatching(/webhook/)
+    expect.stringMatching(/webhook/)
   ] })
   expect(db.orders.update).toHaveBeenCalledTimes(1)
   expect(db.orders.update.mock.calls[0][0].data).toMatchObject(saved)
-})
-
-it('updates tracking for a linked shop using the same client', async () => {
-  db.shopify_orders.findFirst.mockResolvedValue(linked)
-  db.shopify_integrations.findMany.mockResolvedValue([{ shopDomain: 'shop.example', accessToken: 'test' }])
-  jest.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
-  expect((await fulfill()).status).toBe(200)
-  expect(db.shopify_integrations.findMany).toHaveBeenCalledWith(expect.objectContaining({
-    where: { clientId: user.clientId, shopDomain: 'shop.example', isActive: true }
-  }))
-  expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/shop\.example\/.*\/orders\/987\.json$/),
-    expect.objectContaining({ body: expect.stringContaining('123456') }))
-  expect(db.orders.update.mock.calls[1][0].data).toMatchObject({ shopify_status: 'fulfilled', shopify_tracking_number: '123456' })
-})
-
-it('keeps a Shopify sync failure separate from the successful booking', async () => {
-  db.shopify_orders.findFirst.mockResolvedValue({ ...linked, syncData: null })
-  db.shopify_integrations.findMany.mockResolvedValue([])
-  const response = await fulfill()
-  expect(response.status).toBe(200)
-  expect(await response.json()).toMatchObject({ success: true, trackingId: '123456', warnings: [expect.stringMatching(/Shopify/)] })
-  expect(fetch).not.toHaveBeenCalled()
-  expect(db.orders.update.mock.calls[1][0].data).toMatchObject({ shopify_api_status: 'failed' })
-  expect(WebhookService.triggerWebhooks).toHaveBeenCalled()
 })
 
 it.each(['success', 'shipped'])('returns the existing waybill without rebooking a %s order', async status => {
@@ -110,13 +80,12 @@ it.each(['success', 'shipped'])('returns the existing waybill without rebooking 
 })
 
 it.each(['rejection', 'empty waybill'])('does not mark a carrier %s as success', async scenario => {
-  if (scenario === 'rejection') jest.mocked(delhiveryService.createOrder).mockRejectedValue(new Error('Invalid pickup'))
+  if (scenario === 'rejection') jest.mocked(delhiveryService.createOrder).mockRejectedValue(new BookingError('Invalid pickup', 422))
   else jest.mocked(delhiveryService.createOrder).mockResolvedValue({ ...booking, waybill_number: ' ' })
   const response = await fulfill()
   expect(response.status).toBeGreaterThanOrEqual(400)
   expect(await response.json()).toMatchObject({ success: false })
-  expect(db.orders.update.mock.calls[0][0].data).toMatchObject({ delhivery_api_status: 'failed' })
-  expect(db.shopify_orders.findFirst).not.toHaveBeenCalled()
+  expect(db.orders.update.mock.calls[0][0].data).toMatchObject({ delhivery_api_status: scenario === 'rejection' ? 'failed' : 'unconfirmed' })
   expect(WebhookService.triggerWebhooks).not.toHaveBeenCalled()
 })
 
@@ -125,12 +94,39 @@ it('reports the carrier number if saving it fails and skips follow-up integratio
   const response = await fulfill()
   expect(response.status).toBe(500)
   expect(await response.json()).toMatchObject({ success: false, error: expect.stringContaining('123456') })
-  expect(db.shopify_orders.findFirst).not.toHaveBeenCalled()
   expect(WebhookService.triggerWebhooks).not.toHaveBeenCalled()
 })
 
 it('does not book for an unauthorized request', async () => {
   ;(authorizeUser as jest.Mock).mockResolvedValue({ response: { status: 401 } })
   expect((await fulfill()).status).toBe(401)
+  expect(delhiveryService.createOrder).not.toHaveBeenCalled()
+})
+
+it('claims the order before booking, including when fulfill and retry race', async () => {
+  let claimed = false
+  db.orders.updateMany.mockImplementation(async ({ where, data }) => {
+    expect(where).toMatchObject({ id: 42, clientId: user.clientId })
+    expect(data.delhivery_api_status).toBe('booking')
+    if (claimed) return { count: 0 }
+    claimed = true
+    return { count: 1 }
+  })
+  const results = await Promise.all([fulfill(), retry({} as NextRequest, { params: Promise.resolve({ id: '42' }) })])
+  expect(results.map(r => r.status).sort()).toEqual([200, 409])
+  expect(delhiveryService.createOrder).toHaveBeenCalledTimes(1)
+  expect(db.orders.updateMany.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(delhiveryService.createOrder).mock.invocationCallOrder[0])
+})
+
+it.each(['booking', 'unconfirmed'])('blocks both routes when status is %s', async status => {
+  db.orders.findUnique.mockResolvedValue({ ...order, delhivery_api_status: status })
+  expect((await fulfill()).status).toBe(409)
+  expect((await retry({} as NextRequest, { params: Promise.resolve({ id: '42' }) })).status).toBe(409)
+  expect(delhiveryService.createOrder).not.toHaveBeenCalled()
+})
+
+it('preserves an assigned tracking number even when the API status changes', async () => {
+  db.orders.findUnique.mockResolvedValue({ ...order, tracking_id: 'AWB', delhivery_api_status: 'shipped' })
+  expect(await (await fulfill()).json()).toMatchObject({ alreadyFulfilled: true, trackingId: 'AWB' })
   expect(delhiveryService.createOrder).not.toHaveBeenCalled()
 })

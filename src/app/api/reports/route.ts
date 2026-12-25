@@ -95,8 +95,7 @@ export async function GET(request: NextRequest) {
           tracking_id: true,
           courier_service: true, // Include courier service for verification
           delhivery_api_status: true,
-          tracking_status: true,
-          shopify_status: true
+          tracking_status: true
         },
         orderBy: {
           created_at: 'desc'
@@ -131,13 +130,6 @@ export async function GET(request: NextRequest) {
       // Fallback: Check if order has tracking_id (indicates it's been dispatched)
       if (order.tracking_id && order.tracking_id.trim() !== '') {
         return 'dispatched';
-      }
-      
-      // Check shopify status as fallback
-      if (order.shopify_status === 'fulfilled') {
-        return 'dispatched';
-      } else if (order.shopify_status === 'failed') {
-        return 'failed';
       }
       
       // Default to pending for new orders

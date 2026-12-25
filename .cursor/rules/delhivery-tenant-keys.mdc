@@ -1,12 +1,12 @@
 ---
 description: Delhivery API keys are per pickup location and must be tenant-scoped
-globs: src/lib/delhivery.ts,src/lib/delhivery-*.ts,src/lib/pickup-location-config.ts,src/app/api/orders/**/*.ts,src/app/api/delhivery/**/*.ts,src/app/api/webhooks/delhivery/**/*.ts,src/app/api/tracking/**/*.ts
+globs: src/lib/delhivery.ts,src/lib/delhivery-*.ts,src/lib/pickup-location-config.ts,src/app/api/orders/**/*.ts,src/app/api/delhivery/**/*.ts,src/app/api/tracking/**/*.ts
 alwaysApply: false
 ---
 
 # Delhivery keys and tracking
 
-Carrier keys live on `pickup_locations.delhiveryApiKey`, not env (env has `DELHIVERY_BASE_URL` + webhook secret only).
+Carrier keys live on `pickup_locations.delhiveryApiKey`, not env (env has `DELHIVERY_BASE_URL` only).
 
 `getDelhiveryApiKey(pickupLocation, clientId?)` **must** receive a real tenant `clientId` (UUID string). If omitted it `findFirst`s across tenants. Never `parseInt(order.clientId)` — that is `NaN` and drops the filter.
 
@@ -14,6 +14,6 @@ Always pass `clientId` into `delhiveryService.createOrder` / edit / track. Do no
 
 **Tracking:** match Delhivery results by `tracking_id` / AWB, never by array index. `refresh-statuses` currently zips positionally and reindexes from 0 each batch — do not copy that. Filter `orders` by `clientId` before refresh.
 
-Waybill purchase then DB insert is not transactional today. Prefer: persist the order (or a pending row) and compensate/`cancel` if the carrier call or insert fails. Do not leave live Delhivery waybills with no `orders` row.
+Order creation uses the shared shipment claim and credit reservation in `src/lib/shipment-booking.ts`. Delayed Delhivery fulfillment and retries claim the existing order in `src/app/api/orders/fulfill-order.ts`. Never automatically resend a booking request after an ambiguous result.
 
-DTDC is slip-pool management only (`/api/dtdc-slips`) — there is no DTDC HTTP API.
+DTDC API bookings use `dtdc_api`. Manual variants use the slip pool.

@@ -29,7 +29,7 @@ it('shows the saved waybill and separate sync warning, clears the old error, and
     if (url === '/api/orders/42/fulfill' && init?.method === 'POST') {
       booked = true
       data = { success: true, trackingId: '123456', waybillNumber: '123456', delhiveryOrderId: 'REF42',
-        lastDelhiveryAttempt: '2026-12-17T00:00:00Z', warnings: ['Shopify tracking sync could not be confirmed.'] }
+        lastDelhiveryAttempt: '2026-12-17T00:00:00Z', warnings: ['Fulfillment webhook dispatch failed.'] }
     } else if (String(url).startsWith('/api/orders?')) {
       data = { orders: [booked ? { ...order, tracking_id: '123456', delhivery_waybill_number: '123456',
         delhivery_api_error: null, delhivery_api_status: 'shipped' } : order] }
@@ -43,7 +43,7 @@ it('shows the saved waybill and separate sync warning, clears the old error, and
   expect(await screen.findByText('REF42')).toBeInTheDocument()
   expect(screen.getByText('Waybill:').parentElement).toHaveTextContent('123456')
   expect(alert).toHaveBeenCalledTimes(1)
-  expect(alert).toHaveBeenCalledWith('Order fulfilled successfully! Tracking ID: 123456\nShopify tracking sync could not be confirmed.')
+  expect(alert).toHaveBeenCalledWith('Order fulfilled successfully! Tracking ID: 123456\nFulfillment webhook dispatch failed.')
   expect(screen.queryByText(/Previous error/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Fulfill Order' })).not.toBeInTheDocument()
 })

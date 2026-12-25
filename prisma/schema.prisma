@@ -188,8 +188,8 @@ model clients {
   pickup_locations      pickup_locations[]
   pickup_requests       pickup_requests[]
   sessions              sessions[]
-  shopify_integrations  shopify_integrations[]
-  shopify_orders        shopify_orders[]
+  shopify_integrations  shopify_integrations[] @ignore
+  shopify_orders        shopify_orders[] @ignore
   sub_groups            sub_groups[]
   users                 users[]
   webhooks              webhooks[]
@@ -313,12 +313,12 @@ model orders {
   invoice_date             String?
   return_reason            String?
   ewbn                     String?
-  last_shopify_attempt     DateTime?
-  shopify_api_error        String?
-  shopify_api_status       String?
-  shopify_fulfillment_id   String?
-  shopify_status           String?
-  shopify_tracking_number  String?
+  last_shopify_attempt     DateTime? @ignore
+  shopify_api_error        String? @ignore
+  shopify_api_status       String? @ignore
+  shopify_fulfillment_id   String? @ignore
+  shopify_status           String? @ignore
+  shopify_tracking_number  String? @ignore
   tracking_status          String?               @default("pending")
   products                 Json?
   created_by               String?
@@ -408,6 +408,7 @@ model sessions {
   @@index([userId])
 }
 
+// Archived for historical data only.
 model shopify_integrations {
   id            String    @id
   clientId      String
@@ -422,11 +423,13 @@ model shopify_integrations {
   updatedAt     DateTime
   clients       clients   @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
+  @@ignore
   @@unique([shopDomain, clientId])
   @@index([clientId])
   @@index([shopDomain])
 }
 
+// Archived for historical data only.
 model shopify_orders {
   id               String   @id
   clientId         String
@@ -440,6 +443,7 @@ model shopify_orders {
   updatedAt        DateTime
   clients          clients  @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
+  @@ignore
   @@unique([shopifyOrderId, clientId])
   @@index([clientId])
   @@index([shopifyOrderId])
@@ -654,4 +658,21 @@ model credit_recharge_requests {
 
   @@index([status, createdAt])
   @@index([clientId, createdAt])
+}
+
+// Keep completed request keys after order deletion so a late retry cannot ship again.
+model shipment_bookings {
+  requestKey      String   @id
+  clientId        String
+  fingerprint     String
+  reference       String
+  status          String   @default("processing")
+  reservedCredits Int      @default(0)
+  trackingKey     String?  @unique
+  awb             String?
+  carrierOrderId  String?
+  orderId         Int?
+  createdAt       DateTime @default(now())
+
+  @@index([clientId, status, createdAt])
 }

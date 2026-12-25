@@ -17,9 +17,14 @@ export async function POST(request: NextRequest) {
 
     console.log(`🔄 [UPDATE_ORDER_STATUS] Updating order ${orderId} to status: ${newStatus}`);
 
-    // Update the order status in the database
+    if (['booking', 'unconfirmed'].includes(newStatus)) {
+      return NextResponse.json({ error: 'This status is reserved for the booking service.' }, { status: 400 });
+    }
     const updatedOrder = await prisma.orders.update({
-      where: { id: orderId },
+      where: { id: orderId, OR: [
+        { delhivery_api_status: null },
+        { delhivery_api_status: { notIn: ['booking', 'unconfirmed'] } }
+      ] },
       data: {
         delhivery_api_status: newStatus,
         updated_at: new Date()
@@ -37,6 +42,9 @@ export async function POST(request: NextRequest) {
       }
     });
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Order unavailable or awaiting booking verification.' }, { status: 409 });
+    }
     console.error('❌ [UPDATE_ORDER_STATUS] Error updating order status:', error);
     return NextResponse.json({
       success: false,

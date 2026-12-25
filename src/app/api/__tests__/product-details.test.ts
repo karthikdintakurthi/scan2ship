@@ -14,6 +14,10 @@ jest.mock('next/server', () => ({
 }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
   orders: { fields: { product_details: {} }, findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn(), create: jest.fn(), update: jest.fn() },
+  $transaction: (fn: (tx: unknown) => unknown) => fn(prisma),
+  shipment_bookings: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
+  client_credits: { updateMany: jest.fn(), update: jest.fn() },
+  credit_transactions: { create: jest.fn() },
   client_order_configs: { findUnique: jest.fn() },
   user_custom_from_address: { findUnique: jest.fn() },
   user_sub_groups: { findFirst: jest.fn() },
@@ -34,13 +38,16 @@ jest.mock('@/lib/webhook-service', () => ({ WebhookService: { triggerWebhooks: a
 const db = prisma as unknown as Record<string, Record<string, jest.Mock>>
 const params = { params: Promise.resolve({ id: '42' }) }
 function request(body: unknown) {
-  return { json: async () => body, headers: new Map(), url: 'http://localhost/api/orders' } as never
+  return { json: async () => body, headers: new Map([['Idempotency-Key', 'test-request']]), url: 'http://localhost/api/orders' } as never
 }
 const validOrder = { name: 'Test', mobile: '9876543210', address: 'Test street', city: 'Test city', state: 'Test state', country: 'India', pincode: '500001', courier_service: 'manual', pickup_location: 'test', package_value: '100', weight: '100', total_items: '1' }
 
 beforeEach(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {})
   ;(authorizeUser as jest.Mock).mockResolvedValue({ user: { id: 'user-a', clientId: 'tenant-a', role: 'user', client: { id: 'tenant-a' } } })
+  db.shipment_bookings.create.mockImplementation(async ({ data }) => ({ ...data, status: 'processing' }))
+  db.client_credits.updateMany.mockResolvedValue({ count: 1 })
+  db.client_credits.update.mockResolvedValue({ balance: 9, clients: { companyName: 'Demo' } })
   db.orders.findUnique.mockResolvedValue({ id: 42, clientId: 'tenant-a' })
   db.orders.findFirst.mockResolvedValue(null)
   db.orders.create.mockImplementation(async ({ data }) => ({ id: 42, ...data }))

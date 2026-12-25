@@ -2,13 +2,11 @@
 
 ## Before switching traffic
 
-Follow the [encrypted backup and restore procedure](../prisma/migrate-protection.md) before pushing. The rehearsal found older migration records absent from Git and pre-existing differences between Prisma and the API key, audit log, Shopify order and webhook tables. The recharge migration does not reconcile those differences. Verify the Shopify order link fields, including `clientId` and `scan2shipOrderId`, before enabling the callback.
+Follow the [encrypted backup and restore procedure](../prisma/migrate-protection.md) before pushing. The rehearsal found older migration records absent from Git and pre-existing differences between Prisma and the archived integration, audit log and webhook tables. The recharge migration does not reconcile those differences.
 
 1. Apply the additive Prisma migration `20261224120000_credit_recharge_requests` to the target database and generate the Prisma client. The existing production Vercel build runs `prisma migrate deploy`. For a separate QA database, verify the target and pending migrations before running `npx prisma migrate deploy`. This migration adds an empty queue and leaves existing balances and transactions unchanged.
 2. Check that `NEXT_PUBLIC_UPI_ID` matches the receiving account at build time and that the screenshot service is configured. Confirm the site origin is in the app's allowed origins. Sign in with an active super admin who can check incoming payments.
-3. If using the Delhivery-to-Shopify callback, configure a strong, unique `DELHIVERY_WEBHOOK_SECRET` on the server. Configure the sender to include `Authorization: Bearer <DELHIVERY_WEBHOOK_SECRET>` on HTTPS requests to `/api/webhooks/delhivery`. Verify sender support before cutover. If a relay is required, it must authenticate the carrier before forwarding a request. An unconfigured callback returns 503 and incorrect credentials return 401.
-4. Check that each Shopify shipment has a unique Delhivery tracking number, a matching stored Shopify order link and one active Shopify integration with an access token for its client. A global Shopify credential alone is insufficient. Test a linked shipment in QA. Keep live customer notifications disabled in tests.
-5. Switch all instances together. An older instance can still grant a recharge on submission. If rolling back, first disable access to the old payment submission handler and retain all pending decisions and transaction records.
+3. Switch all instances together. An older instance can still grant a recharge on submission. If rolling back, first disable access to the old payment submission handler and retain all pending decisions and transaction records.
 
 ## Approving a recharge
 

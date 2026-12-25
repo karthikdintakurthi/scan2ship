@@ -23,5 +23,5 @@ await tx.client_credits.updateMany({
 ```
 
 - Wrap order-create + deduction in the same `$transaction`. If deduction fails, **fail the request** — do not swallow and return 200.
-- Never credit from a request-body `amount` (`credits/verify-payment` does this today). Retry-Delhivery and Shopify webhook creates currently skip credits; do not add more free paths.
+- Never credit from a request-body `amount` (`credits/verify-payment` does this today).
 - Guard deductions with `gte` and record the updated balance in the ledger.
