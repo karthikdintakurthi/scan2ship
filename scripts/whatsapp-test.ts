@@ -651,6 +651,22 @@ async function run() {
   // A deployment with WhatsApp disabled must still support the normal web order flow.
   await post('HELP')
   process.env.WA_ENABLED = 'false'
+  const verify = (params: string) => GET(new Request(url + '?' + params))
+  const valid = 'hub.mode=subscribe&hub.verify_token=local&hub.challenge=000123'
+  delete process.env.WA_TOKEN
+  const verified = await verify(valid)
+  assert.equal(verified.status, 200)
+  assert.equal(verified.headers.get('cache-control'), 'no-store')
+  assert.equal(await verified.text(), '000123')
+  assert.equal((await verify(valid.replace('local', 'wrong'))).status, 403)
+  assert.equal((await verify(valid.replace('subscribe', 'other'))).status, 403)
+  assert.equal((await verify(valid.replace('000123', ''))).status, 403)
+  assert.equal((await verify(valid.replace('local', ''))).status, 403)
+  delete process.env.WA_VERIFY
+  assert.equal((await verify(valid)).status, 503)
+  process.env.WA_VERIFY = 'local'
+  process.env.WA_TOKEN = 'mock'
+  console.log('PASS webhook verification while WhatsApp is disabled and without a messaging token')
   const pending = signals.shift()!
   assert.equal((await delivery(pending)).status, 204)
   assert.equal((await recover(cron())).status, 204)

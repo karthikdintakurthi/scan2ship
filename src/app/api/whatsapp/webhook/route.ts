@@ -1,13 +1,23 @@
+import { timingSafeEqual } from 'node:crypto'
 import { configured, ingest, validSignature } from '@/lib/whatsapp/meta'
 import { notifyWorker } from '@/lib/whatsapp/queue'
 
 export async function GET(req: Request) {
-  if (!configured()) return new Response(null, { status: 503 })
+  // Meta can verify ownership before messaging is enabled. POST still requires
+  // the feature flag, complete credentials and a signed request.
+  const token = process.env.WA_VERIFY
+  if (!token?.trim()) return new Response(null, { status: 503 })
   const p = new URL(req.url).searchParams
   const challenge = p.get('hub.challenge')
-  return p.get('hub.mode') === 'subscribe' && p.get('hub.verify_token') === process.env.WA_VERIFY && challenge
-    ? new Response(challenge, { headers: { 'Cache-Control': 'no-store' } })
-    : new Response(null, { status: 403 })
+  const expected = Buffer.from(token)
+  const provided = Buffer.from(p.get('hub.verify_token') ?? '')
+  if (
+    p.get('hub.mode') !== 'subscribe' ||
+    !challenge ||
+    provided.length !== expected.length ||
+    !timingSafeEqual(provided, expected)
+  ) return new Response(null, { status: 403 })
+  return new Response(challenge, { headers: { 'Cache-Control': 'no-store' } })
 }
 
 export async function POST(req: Request) {
