@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { authorizeUser, PermissionLevel, UserRole } from '@/lib/auth-middleware'
 import { configured, open, seal, type Envelope } from '@/lib/whatsapp/meta'
 import { getOrderOptions } from '@/lib/whatsapp/settings'
+import { notifyWorker } from '@/lib/whatsapp/queue'
 import { closed } from '@/lib/whatsapp/conversation'
 import { labels, type Fields } from '@/lib/whatsapp/fields'
 
@@ -139,6 +140,7 @@ async function handle(req: NextRequest) {
       },
     })
   } else return fail('Unknown action')
+  await notifyWorker()
   return json({ success: true })
 }
 

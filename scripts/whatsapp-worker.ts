@@ -3,6 +3,7 @@ import { configured } from '../src/lib/whatsapp/meta'
 import { maintenance, tick } from '../src/lib/whatsapp/worker'
 
 async function main() {
+  if (process.env.VERCEL === '1') throw Error('Vercel deployments use the queue consumer and cron routes')
   if (!configured()) throw Error('Configure WhatsApp before starting its worker')
   let last = 0
   for (;;) {

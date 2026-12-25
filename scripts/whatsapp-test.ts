@@ -15,6 +15,11 @@ async function run() {
   Object.assign(process.env, {
     DATABASE_URL: db.toString(),
     NODE_ENV: 'test',
+    VERCEL: '1',
+    VERCEL_REGION: 'iad1',
+    VERCEL_DEPLOYMENT_ID: 'dpl_localtest',
+    VERCEL_OIDC_TOKEN: jwt.sign({ sub: 'test' }, randomUUID(), { expiresIn: '1h' }),
+    CRON_SECRET: randomUUID(),
     ENCRYPTION_KEY: randomUUID(),
     JWT_SECRET: randomUUID(),
     WA_ENABLED: 'true',
@@ -28,7 +33,13 @@ async function run() {
     WA_VAULT: randomBytes(32).toString('hex'),
     OPENAI_API_KEY: 'mock',
   })
+  delete process.env.VERCEL_OIDC_TOKEN_FILE
   const { prisma } = await import('../src/lib/prisma')
+  const { POST: consume } = await import('../src/app/api/whatsapp/queue/route')
+  const { GET: recover } = await import('../src/app/api/whatsapp/recover/route')
+  const { GET: cleanup } = await import('../src/app/api/whatsapp/maintenance/route')
+  const cron = (key = process.env.CRON_SECRET) =>
+    new Request('https://example.test/cron', { headers: { Authorization: 'Bearer ' + key } })
   const { GET, POST } = await import('../src/app/api/whatsapp/webhook/route')
   const api = await import('../src/app/api/whatsapp/route')
   const clientSettings = await import('../src/app/api/admin/settings/clients/[id]/route')
@@ -52,12 +63,51 @@ async function run() {
     identityOnly = false,
     fields: Record<string, string> = {}
   const sent: { text: string; id: string; choices?: { id: string }[] }[] = []
+  // Exercise the real SDK's publish, CloudEvent parsing and acknowledgement.
+  // Only the queue service's HTTP boundary is simulated.
+  const signals: { id: string; body: string; delay: number }[] = []
+  let offline = false,
+    failReply = false,
+    acknowledged = 0
+  const topic = 'scan2ship-whatsapp'
+  function delivery(signal: (typeof signals)[number]) {
+    return consume(
+      new Request('https://example.test/api/whatsapp/queue', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'ce-type': 'com.vercel.queue.v2beta',
+          'ce-vqsqueuename': topic,
+          'ce-vqsconsumergroup': 'test',
+          'ce-vqsmessageid': signal.id,
+          'ce-vqsreceipthandle': id(),
+          'ce-vqsregion': 'iad1',
+        },
+        body: signal.body,
+      }),
+    )
+  }
   global.fetch = async (url, init) => {
+    if (String(url).startsWith('https://iad1.vercel-queue.com/')) {
+      if (init?.method === 'DELETE') {
+        acknowledged++
+        return new Response(null, { status: 204 })
+      }
+      assert.equal(init?.method, 'POST')
+      assert(String(url).endsWith('/' + topic))
+      if (offline) throw Error('Simulated queue outage')
+      const body = new TextDecoder().decode(init.body as Uint8Array)
+      assert.deepEqual(JSON.parse(body), { version: 1 })
+      const messageId = id()
+      signals.push({ id: messageId, body, delay: Number(new Headers(init.headers).get('Vqs-Delay-Seconds')) })
+      return Response.json({ messageId })
+    }
     if (String(url).includes('api.openai.com')) {
       ai++
       return Response.json({ choices: [{ message: { content: JSON.stringify({ fields }) } }] })
     }
     if (String(url).includes('graph.facebook.com')) {
+      if (failReply) return new Response(null, { status: 503 })
       const msg = JSON.parse(String(init?.body))
       assert.equal(msg.to, identityOnly ? undefined : phone)
       assert.equal(msg.recipient, identityOnly ? staff : undefined)
@@ -102,12 +152,19 @@ async function run() {
     })
     return body ? api.POST(req) : api.GET(req)
   }
+  async function drainSignal() {
+    const signal = signals.shift()
+    assert(signal)
+    const prior = acknowledged
+    assert.equal((await delivery(signal)).status, 200)
+    assert.equal(acknowledged, prior + 1)
+  }
   async function drain() {
-    for (let i = 0; i < 40; i++)
-      if (!(await tick())) {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        if (!(await tick())) break
-      }
+    for (let i = 0; i < 40 && signals.length; i++) {
+      assert.equal(signals[0].delay, 0)
+      await drainSignal()
+    }
+    assert.equal(signals.length, 0)
     const stuck = await prisma.whatsapp_messages.findMany({
       where: { sender: { clientId }, state: { in: ['running', 'queued', 'failed'] } },
       select: { direction: true, state: true, id: true },
@@ -339,9 +396,14 @@ async function run() {
   assert.equal((await manage(clientId, enable)).status, 200)
   const link = await (await manage(clientId, { action: 'add', phone, userId, automatic: true })).json()
   assert(link.code)
-  await say(link.code)
+  await post(link.code)
+  assert.equal(signals.length, 1)
+  const duplicate = signals[0]
+  await drain()
+  assert.equal((await delivery(duplicate)).status, 200)
   await post('Ignore', undefined, id(), 'unknown')
   await post('Ignore', undefined, id(), staff, 'different')
+  assert.equal(signals.length, 0)
   await drain()
   assert.equal(sent.length, 1)
   const base = { name: 'Priya', address: '123 Main road', city: 'Salem', state: 'Tamil Nadu' }
@@ -349,6 +411,7 @@ async function run() {
   const first = id()
   await post('Priya\n123 Main Road\nSalem Tamil Nadu', undefined, first)
   await post('Priya\n123 Main Road\nSalem Tamil Nadu', undefined, first)
+  assert.equal(signals.length, 1)
   await drain()
   const question = sent.at(-1)!
   assert.match(question.text, /PIN/)
@@ -413,8 +476,11 @@ async function run() {
     409,
   )
   await dashboard({ action: 'approve', id: draft.id, version: draft.version, fields: { city: 'Salem' } })
+  assert.equal(signals.length, 1)
   await post('CONFIRM', confirm.id)
-  await Promise.all([tick(), tick()])
+  assert.equal(signals.length, 2)
+  const concurrent = await Promise.all(signals.splice(0).map(delivery))
+  assert(concurrent.every((res) => res.status === 200))
   await drain()
   assert.equal(bookings, 4)
   assert.equal(await orders(), 4)
@@ -461,7 +527,8 @@ async function run() {
     where: { senderId: second.id, status: 'AWAITING_INFORMATION' },
     data: { expires: new Date(0) },
   })
-  await maintenance()
+  assert.equal((await cleanup(cron('incorrect'))).status, 401)
+  assert.equal((await cleanup(cron())).status, 204)
   assert.match((await say('PENDING')).text, /No pending/)
   const { sealCredentials } = await import('../src/lib/dtdc/credentials')
   const scope = { clientId, pickup: 'warehouse', production: false }
@@ -488,12 +555,8 @@ async function run() {
   assert.match((await say('ACT:dtdc_api', pick.id, true)).text, /DT123/)
   assert.equal(await orders(), 7)
   await post('HELP')
-  // A database timestamp rounded to milliseconds can be just ahead of the first poll.
   // Process only HELP here so the next tick can test the expired reply window.
-  if (!(await tick())) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    assert(await tick())
-  }
+  assert(await tick())
   await prisma.whatsapp_senders.update({
     where: { id: second.id },
     data: { lastInbound: new Date(Date.now() - 25 * 3600000) },
@@ -510,8 +573,90 @@ async function run() {
   assert(hidden.code)
   assert.match((await say(hidden.code)).text, /linked to Scan2Ship/)
 
+  // A committed job survives a failed publish. Only authenticated cron runs can reclaim it.
+  const initialReplies = sent.length
+  offline = true
+  await post('HELP')
+  offline = false
+  assert.equal(signals.length, 0)
+  assert.equal((await recover(cron('wrong'))).status, 401)
+  const secret = process.env.CRON_SECRET
+  delete process.env.CRON_SECRET
+  assert.equal((await recover(cron('undefined'))).status, 401)
+  process.env.CRON_SECRET = secret
+  assert.equal(sent.length, initialReplies)
+  assert.equal((await recover(cron())).status, 204)
+  assert.equal(sent.length, initialReplies + 1)
+
+  // Simulate a terminated function. A valid lease blocks concurrent queue and
+  // cron deliveries, an expired lease can be recovered exactly once.
+  await post('HELP')
+  const abandoned = await prisma.whatsapp_messages.findFirstOrThrow({
+    where: { state: 'queued', sender: { clientId } },
+  })
+  const where = { id: abandoned.id }
+  await prisma.whatsapp_messages.update({
+    where,
+    data: { state: 'running', lease: id(), availableAt: new Date(Date.now() + 180000) },
+  })
+  await drainSignal()
+  assert.equal((await recover(cron())).status, 204)
+  assert.equal(sent.length, initialReplies + 1)
+  await prisma.whatsapp_messages.update({ where, data: { availableAt: new Date(0) } })
+  await Promise.all([recover(cron()), delivery(duplicate), recover(cron())])
+  await drain()
+  assert.equal(sent.length, initialReplies + 2)
+
+  // Delayed notifications must respect the database backoff. Advance only the
+  // synthetic job's timestamp to simulate the retry, without a real timer.
+  failReply = true
+  await post('HELP')
+  await drainSignal()
+  assert.deepEqual(
+    signals.map((s) => s.delay),
+    [5],
+  )
+  const delayed = await prisma.whatsapp_messages.findFirstOrThrow({
+    where: { state: 'queued', direction: 'out', sender: { clientId } },
+  })
+  assert.equal((await recover(cron())).status, 204)
+  assert.equal(sent.length, initialReplies + 2)
+  const delayedId = { id: delayed.id }
+  for (const delay of [5, 10]) {
+    assert.equal(signals[0].delay, delay)
+    await prisma.whatsapp_messages.update({ where: delayedId, data: { availableAt: new Date(0) } })
+    await drainSignal()
+  }
+  assert.equal(signals.length, 0)
+  const failed = await prisma.whatsapp_messages.findUniqueOrThrow({ where: delayedId })
+  assert.equal(failed.attempts, 3)
+  assert.equal(failed.state, 'failed')
+  failReply = false
+  assert.equal((await dashboard({ action: 'retryMessage', id: delayed.id })).status, 200)
+  await drainSignal()
+  assert.equal(sent.length, initialReplies + 3)
+  assert.equal(signals.length, 0)
+
+  // One remaining notification must continue a backlog past the bounded batch.
+  for (let i = 0; i < 6; i++) await post('HELP')
+  signals.splice(1)
+  await drainSignal()
+  assert.equal(signals.length, 1)
+  await drain()
+  assert.equal(sent.length, initialReplies + 9)
+  console.log(
+    'PASS Vercel SDK delivery, delayed retries, continuation, lease recovery, cron auth and queue outage',
+  )
+
   // A deployment with WhatsApp disabled must still support the normal web order flow.
+  await post('HELP')
   process.env.WA_ENABLED = 'false'
+  const pending = signals.shift()!
+  assert.equal((await delivery(pending)).status, 204)
+  assert.equal((await recover(cron())).status, 204)
+  assert.equal((await cleanup(cron())).status, 204)
+  assert.equal(sent.length, initialReplies + 9)
+  assert.equal(await prisma.whatsapp_messages.count({ where: { state: 'queued', sender: { clientId } } }), 1)
   assert.equal((await dashboard()).status, 503)
   assert.equal((await POST(new Request(url, { method: 'POST', body: '{}' }))).status, 503)
   const web = await import('../src/app/api/orders/route')

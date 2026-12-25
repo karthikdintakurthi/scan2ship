@@ -5,6 +5,7 @@ import { configured, open, seal, send, type Envelope } from './meta'
 import { context } from './context'
 import { closed, processInput, week } from './conversation'
 import { book } from './booking'
+import { notifyWorker } from './queue'
 
 // PostgreSQL is both the durable inbox and outbox. Claim the first job per client,
 // prioritizing shipment settlement over later addresses for duplicate detection.
@@ -12,13 +13,16 @@ async function claim() {
   const lease = randomUUID()
   const rows = await prisma.$queryRaw<Message[]>`
     WITH head AS (
-      SELECT DISTINCT ON (s."clientId") m.id, m."availableAt"
+      SELECT DISTINCT ON (s."clientId") m.id
       FROM whatsapp_messages m JOIN whatsapp_senders s ON s.id=m."senderId"
       WHERE m.state IN ('queued','running')
       ORDER BY s."clientId", (m.state='running') DESC, (m.direction='book') DESC, m.id
     ), job AS (
       SELECT m.id FROM whatsapp_messages m JOIN head h ON m.id=h.id
-      WHERE h."availableAt" <= (clock_timestamp() AT TIME ZONE 'UTC') AND m.state IN ('queued','running')
+      -- Match Prisma's timestamp(3) rounding so a newly committed reply is
+      -- eligible immediately, even when the next claim is sub-millisecond.
+      WHERE m."availableAt" <= (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3)
+        AND m.state IN ('queued','running')
       ORDER BY m.id LIMIT 1 FOR UPDATE OF m SKIP LOCKED
     )
     UPDATE whatsapp_messages m SET state='running',lease=${lease}, attempts=attempts+1,
@@ -70,13 +74,14 @@ export async function tick() {
     else await processInput(m, c)
   } catch {
     const failed = m.attempts >= 3
-    await prisma.$transaction(async (tx) => {
+    const delaySeconds = 5 * m.attempts
+    const retry = await prisma.$transaction(async (tx) => {
       const saved = await tx.whatsapp_messages.updateMany({
         where,
         data: {
           state: failed ? 'failed' : 'queued',
           lease: null,
-          availableAt: new Date(Date.now() + 5000 * m.attempts),
+          availableAt: new Date(Date.now() + 1000 * delaySeconds),
         },
       })
       if (saved.count && failed && m.direction === 'book') {
@@ -85,10 +90,22 @@ export async function tick() {
           data: { status: 'FAILED', version: { increment: 1 } },
         })
       }
+      return saved.count > 0 && !failed
     })
     console.warn('WhatsApp job deferred', { id: m.id, attempt: m.attempts, failed })
+    if (retry) await notifyWorker(delaySeconds)
   }
   return true
+}
+
+// Leave time for a final AI or carrier call inside the 120s function limit.
+// A 3-minute database lease outlives a terminated invocation.
+export async function processBatch() {
+  const deadline = Date.now() + 35000
+  for (let n = 0; n < 8 && Date.now() < deadline; n++) {
+    if (!(await tick())) return
+  }
+  await notifyWorker()
 }
 
 export async function maintenance() {

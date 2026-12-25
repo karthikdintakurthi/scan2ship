@@ -2,7 +2,20 @@
   "buildCommand": "npm run build",
   "installCommand": "npm install",
   "framework": "nextjs",
+  "crons": [
+    { "path": "/api/whatsapp/recover", "schedule": "* * * * *" },
+    { "path": "/api/whatsapp/maintenance", "schedule": "0 * * * *" }
+  ],
   "functions": {
+    "src/app/api/whatsapp/queue/route.ts": {
+      "maxDuration": 120,
+      "experimentalTriggers": [
+        { "type": "queue/v2beta", "topic": "scan2ship-whatsapp", "retryAfterSeconds": 30 }
+      ]
+    },
+    "src/app/api/whatsapp/recover/route.ts": {
+      "maxDuration": 120
+    },
     "src/app/api/**/*.ts": {
       "maxDuration": 30
     }

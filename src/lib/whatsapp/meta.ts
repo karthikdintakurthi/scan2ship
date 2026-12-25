@@ -117,7 +117,7 @@ async function receive(m: Incoming) {
     return
   const key = hash(JSON.stringify([process.env.WA_WABA_ID, process.env.WA_PHONE_ID, m.id]))
   const verify = /^VERIFY ([a-f\d]{24})$/i.exec(text)
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     if (await tx.whatsapp_messages.findUnique({ where: { key }, select: { id: true } })) return
     if (verify) {
       const sender = await tx.whatsapp_senders.findFirst({
@@ -148,7 +148,7 @@ async function receive(m: Incoming) {
       await reply(tx, sender.id, key, {
         text: 'Your WhatsApp account is linked to Scan2Ship. Forward one address per message. Send HELP for support.',
       })
-      return
+      return true
     }
     const matches = await tx.whatsapp_senders.findMany({
       where: {
@@ -201,17 +201,21 @@ async function receive(m: Incoming) {
         payload: seal({ text, at: time, action: choice ? 'choice' : undefined }),
       },
     })
+    return true
   })
 }
 
 export async function ingest(event: Event) {
-  if (event?.object !== 'whatsapp_business_account') return
+  if (event?.object !== 'whatsapp_business_account') return false
+  let queued = false
   for (const entry of event.entry || []) {
     if (entry.id !== process.env.WA_WABA_ID) continue
     for (const change of entry.changes || []) {
       const v = change.value
       if (change.field !== 'messages' || v?.metadata?.phone_number_id !== process.env.WA_PHONE_ID) continue
-      for (const m of v.messages || []) await receive(m)
+      for (const m of v.messages || []) {
+        if (await receive(m)) queued = true
+      }
       for (const s of v.statuses || []) {
         if (s.id && ['delivered', 'failed', 'read'].includes(s.status))
           await prisma.whatsapp_messages.updateMany({
@@ -221,6 +225,7 @@ export async function ingest(event: Event) {
       }
     }
   }
+  return queued
 }
 
 export async function send(destination: { recipient: string } | { to: string }, body: Envelope) {

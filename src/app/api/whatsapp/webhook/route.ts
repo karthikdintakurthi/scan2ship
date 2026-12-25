@@ -1,4 +1,5 @@
 import { configured, ingest, validSignature } from '@/lib/whatsapp/meta'
+import { notifyWorker } from '@/lib/whatsapp/queue'
 
 export async function GET(req: Request) {
   if (!configured()) return new Response(null, { status: 503 })
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
   if (!validSignature(bytes, req.headers.get('x-hub-signature-256')))
     return new Response(null, { status: 403 })
   try {
-    await ingest(JSON.parse(bytes.toString()))
+    if (await ingest(JSON.parse(bytes.toString()))) await notifyWorker()
     return new Response('OK')
   } catch (e) {
     return new Response(null, { status: e instanceof SyntaxError ? 400 : 503 })

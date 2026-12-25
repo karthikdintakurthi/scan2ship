@@ -8,7 +8,7 @@ The [Scan2Ship app dashboard](https://developers.facebook.com/apps/1934825727878
 
 ## Local verification
 
-Use Node 20.19+ or 22.12+ and a **fresh, disposable local PostgreSQL database**. Run from the branch root. The integration script replaces fetch for all Meta, AI and courier calls, creates synthetic tenants and leaves fixtures in that database. Use a new database for each run. It refuses non-local URLs and names outside the scan2ship_booking_ prefix.
+Use Node 22.12+ and a **fresh, disposable local PostgreSQL database**. Run from the branch root. The integration script uses the Vercel Queue SDK with a simulated HTTP transport, replaces fetch for Meta, AI and courier calls, creates synthetic tenants and leaves fixtures in that database. Use a new database for each run. It refuses non-local URLs and names outside the scan2ship_booking_ prefix.
 
 ```sh
 npm ci
@@ -22,20 +22,23 @@ DATABASE_URL="$WA_TEST_DATABASE_URL" npm test -- --runInBand whatsapp-orders
 
 Use db push only on an empty throwaway database. The migration for an existing installation is `prisma/migrations/20261225190000_whatsapp_orders/migration.sql`. It adds four tables and leaves existing order records intact.
 
-## Deployment checklist
+The test exercises delivery, duplicate notifications, delayed retries, expired leases, recovery after a failed publish, access checks and disabled-mode web orders. For a separate local Meta pilot with plain Next.js outside Vercel, run `npm run whatsapp:worker` against the isolated local database. The polling script is a local fallback. Never start it alongside deployed processing.
 
-1. Start with an isolated test web deployment and one continuously running Node worker using the same revision, PostgreSQL database and private environment. The worker can run as a separate Railway service even when the web app is hosted on Vercel. Use the repository root, install dependencies with `npm ci`, generate Prisma Client and run `npm run whatsapp:worker`. The worker has no public endpoint. Supply variables through the host. The worker does not load Next's .env files.
-2. Back up the target database and review `npx prisma migrate status`. On a database with the existing migration history, apply reviewed pending migrations once with `npx prisma migrate deploy`. The existing production Vercel build also runs this command. Do not point preview builds at production. Check for drift before deployment.
-3. Use `npm run build` for web with the normal Scan2Ship settings. Keep the feature disabled until the tables, secrets, worker and callback are ready. Set the public flag at build time. To verify Meta's GET challenge, the web runtime needs the private flag and complete configuration. Leave every client switched off until the pilot.
+## Vercel deployment checklist
+
+1. Deploy the web project with Node.js 22 and the checked-in `vercel.json`. The deployment includes a private [Vercel Queue consumer](https://vercel.com/docs/queues/quickstart) for `scan2ship-whatsapp` and two [Vercel Cron jobs](https://vercel.com/docs/cron-jobs/manage-cron-jobs). The minute schedule requires Pro or Enterprise. Keep the system environment variables available for Vercel detection and SDK authentication. No separate worker host or database migration is needed for this change.
+2. Start with **WA_ENABLED=false** and **NEXT_PUBLIC_WA_ENABLED=false**. Check the deployment's queue trigger and cron schedules. Configure the server variables below privately. Use separate preview data and credentials. The existing production build runs Prisma migrations, so check for unrelated pending migrations before rollout.
+3. When approved, set both flags to `true` and redeploy. Verify the Meta callback at `https://app.scan2ship.in/api/whatsapp/webhook` using the production credentials. Leave clients disabled until the pilot. Scheduled jobs run on production deployments. For isolated preview testing, invoke each cron GET manually with the preview's bearer secret. Check that the private consumer receives a test notification. Avoid sending customer data through test environments.
 4. Set up a test client with an active user, credits, order defaults and a **manual courier**. Do not copy live courier keys into tests. A Meta test number does not sandbox courier calls. Confirming an API courier order can book a real shipment even with automatic booking off.
 
 | Variable | Purpose |
 | --- | --- |
 | NEXT_PUBLIC_WA_ENABLED | Set to true before the web build to display navigation and filters. No secrets in public variables. |
-| WA_ENABLED | Set to true in web and worker to enable processing. Default off. |
-| WA_WABA_ID | Messaging account ID from the test card |
-| WA_PHONE_ID | Phone Number ID from the same card |
-| WA_DISPLAY_NUMBER | Optional dialable test number with country code for the staff chat link |
+| WA_ENABLED | Enables webhook intake, dashboard actions, the queue consumer and cron processing. Default off. |
+| CRON_SECRET | Random server-only value of at least 16 characters. Vercel sends this as a bearer token to both scheduled routes. Use the existing project secret if configured. |
+| WA_WABA_ID | WhatsApp Business Account ID for the selected environment |
+| WA_PHONE_ID | Phone Number ID for the same business account |
+| WA_DISPLAY_NUMBER | Optional dialable Scan2Ship number with country code for the staff chat link |
 | WA_VERSION | Graph version shown for the selected app, in vNN.N format |
 | WA_SECRET | App settings → Basic → App secret, for raw webhook verification |
 | WA_VERIFY | Random callback verification token. Generate privately and enter the same value in Meta. |
@@ -69,8 +72,12 @@ See Meta's [webhook setup](https://developers.facebook.com/documentation/busines
 
 ## Operations and rollback
 
-The callback commits a unique encrypted inbox record. The worker checks PostgreSQL every second when idle, prioritizes booking settlement, and leases work for three minutes. Monitor oldest queued work, worker uptime, failed replies and unconfirmed bookings. Retry failed messages in the inbox. If a reply was lost, check status before resending. Never submit a second order to fix a failed notification.
+PostgreSQL stores encrypted messages and order state. After a webhook or dashboard action commits work, the app publishes a version-only notification. No customer data travels in the queue payload. The private consumer at `/api/whatsapp/queue` claims one job per client at a time, prioritizing booking settlement. A run starts up to eight jobs within 35 seconds, then schedules continuation if it hits the limit. The function timeout is 120 seconds. Three-minute database leases and existing booking keys protect against overlapping or repeated deliveries.
+
+- Failed jobs retry after 5 and 10 seconds. The third failure requires review. Infrastructure errors can cause queue redelivery. A worker interrupted after sending a reply but before saving its receipt can repeat that reply.
+- Every minute, `/api/whatsapp/recover` processes due jobs and expired leases directly from PostgreSQL, even during queue outages. Every hour, `/api/whatsapp/maintenance` expires drafts and clears old data. While processing is enabled, both routes reject missing or invalid cron credentials. When disabled they return 204 without accessing the database.
+- Monitor Vercel Queues, Cron logs, oldest queued work, failed replies and uncertain bookings. Check the inbox before retrying failed messages. Never submit a second order to fix a failed notification.
 
 For BOOKING_UNCONFIRMED, use the courier reference and existing shipment_bookings record to reconcile with the carrier before taking further action. The workflow will not automatically book that request again. Data from actual carrier accounts and live WhatsApp traffic still requires an authorized pilot.
 
-To pause, turn off the client or revoke the sender. For a global pause, stop the worker and turn off WA_ENABLED on web. Preserve pending jobs, encryption keys, tables and booking claims. Restore prior routing, deployment and token versions only where changed. Review the backlog and uncertain shipments before restarting. Rebuild without NEXT_PUBLIC_WA_ENABLED to hide the UI.
+To pause a client immediately, disable that client or revoke its senders. For a global pause, set both WhatsApp flags to `false` and redeploy. Check earlier deployments for in-flight work before assuming all activity has stopped. Preserve pending jobs, encryption keys, tables and booking claims. Review the backlog and uncertain shipments before restarting.
