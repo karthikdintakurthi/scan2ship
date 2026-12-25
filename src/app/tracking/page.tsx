@@ -3,15 +3,12 @@
 import { useState } from 'react'
 
 interface Order {
-  clientName?: string
   tracking_status: string | null
-  tracking_id?: string | null
   courier_service: string
   created_at: string
 }
 
 export default function TrackingPage() {
-  const [reference, setReference] = useState('')
   const [mobile, setMobile] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -35,7 +32,7 @@ export default function TrackingPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ mobile: mobile.trim(), reference: reference.trim() }),
+        body: JSON.stringify({ mobile: mobile.trim() }),
       })
 
       const data = await response.json()
@@ -63,15 +60,9 @@ export default function TrackingPage() {
     })
   }
 
-  const courier = order?.courier_service.toLowerCase() || ''
-  const carrierUrl = courier === 'delhivery' && order?.tracking_id
-    ? `https://www.delhivery.com/track-v2/package/${encodeURIComponent(order.tracking_id)}`
-    : courier.startsWith('dtdc') ? 'https://www.dtdc.in/trace.asp'
-    : courier === 'india_post' ? 'https://www.indiapost.gov.in/' : null
-
   return (
     <div className="min-h-screen bg-gray-50 py-8">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="text-center mb-8">
           <div className="flex items-center justify-center gap-4 mb-6">
@@ -93,11 +84,7 @@ export default function TrackingPage() {
             Track Your Orders
           </h2>
           <p className="text-gray-600">
-            Enter your mobile number to check your latest order.
-            <br />
-            <span className="text-sm text-gray-500">
-              Use the customer or reseller number. Add a full order reference or tracking number to track a specific order.
-            </span>
+            Enter the customer or reseller mobile number to check the latest order.
           </p>
         </div>
 
@@ -121,11 +108,6 @@ export default function TrackingPage() {
                 />
                 <span className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-lg">🔍</span>
               </div>
-            </div>
-            <div className="flex-1">
-              <label htmlFor="reference" className="block text-sm font-medium text-gray-700 mb-2">Order reference or tracking number (optional)</label>
-              <input id="reference" maxLength={128} value={reference} onChange={e => setReference(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-900 focus:ring-2 focus:ring-blue-500" />
             </div>
             <div>
               <button
@@ -157,21 +139,12 @@ export default function TrackingPage() {
 
         {order && (
           <section aria-live="polite" className="rounded-lg bg-white p-6 text-gray-900 shadow-md">
-            <h2 className="text-xl font-semibold">{order.clientName ?? 'Latest order'}</h2>
+            <h2 className="text-xl font-semibold">Latest order</h2>
             <p className="mt-1 text-sm text-gray-600">Ordered {formatDate(order.created_at)}</p>
-            <dl className={`mt-5 grid gap-4 ${order.tracking_id === undefined ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+            <dl className="mt-5 grid gap-4 sm:grid-cols-2">
               <div><dt className="text-sm text-gray-600">Status</dt><dd className="capitalize">{order.tracking_status || 'Pending'}</dd></div>
               <div><dt className="text-sm text-gray-600">Courier</dt><dd className="capitalize">{order.courier_service.replaceAll('_', ' ')}</dd></div>
-              {order.tracking_id !== undefined && (
-                <div><dt className="text-sm text-gray-600">Tracking number</dt><dd className="break-all">{order.tracking_id || 'Not assigned'}</dd></div>
-              )}
             </dl>
-            {carrierUrl && order.tracking_id && (
-              <a href={carrierUrl} target="_blank" rel="noopener noreferrer"
-                className="mt-5 inline-block rounded-lg bg-blue-50 px-4 py-2 font-medium text-blue-700 hover:bg-blue-100">
-                Track with courier ↗
-              </a>
-            )}
           </section>
         )}
       </div>
