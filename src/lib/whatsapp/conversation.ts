@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Prisma, whatsapp_messages as Message, whatsapp_order_requests as Draft } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { CreditService } from '@/lib/credit-service'
+import { react } from './feedback'
 import { hash, open, reply, seal, type Envelope } from './meta'
 import { extract, isAddress, labels, missing, patch, quick, type Fields } from './fields'
 import type { Context } from './context'
@@ -161,7 +162,17 @@ export async function processInput(m: Message, c: Context) {
         data: { status: 'CANCELLED', version: { increment: 1 } },
       })
       await finish(tx, m, draft.id)
-      await reply(tx, senderId, m.key, { text: draft.id + ' cancelled.' }, draft.id)
+      await reply(
+        tx,
+        senderId,
+        m.key,
+        {
+          text: '🚫 *Request cancelled*\n' + draft.id,
+          feedback: 'CANCELLED',
+          version: draft.version + 1,
+        },
+        draft.id,
+      )
     })
   }
   const requestId = r?.id || 'WA' + hash(m.key).slice(0, 12).toUpperCase()
@@ -202,6 +213,7 @@ export async function processInput(m: Message, c: Context) {
             r.id,
           )
         }
+        if (fresh && m.attempts === 1) await react(c, m.metaId, 'PROCESSING')
         let result
         try {
           result = await extract(text, r?.missing || [])
@@ -218,7 +230,10 @@ export async function processInput(m: Message, c: Context) {
         if (result.ambiguous || (r && !original && isAddress(text) && !r.missing.includes('address')))
           d._review = 'Check the recipient and destination in Scan2Ship.'
         analysis = Object.values(changed).some(Boolean)
-        if (!r && !analysis && !result.ambiguous) return answer({ text: help })
+        if (!r && !analysis && !result.ambiguous) {
+          await react(c, m.metaId, 'AWAITING_INFORMATION')
+          return answer({ text: help })
+        }
       }
     }
   }
@@ -384,6 +399,18 @@ export async function processInput(m: Message, c: Context) {
           }),
         },
       })
-    } else await reply(tx, senderId, m.key, { ...prompt, text: prefix + prompt.text }, requestId)
+    } else {
+      await reply(
+        tx,
+        senderId,
+        m.key,
+        {
+          ...prompt,
+          text: prefix + prompt.text,
+          feedback: status,
+        },
+        requestId,
+      )
+    }
   })
 }

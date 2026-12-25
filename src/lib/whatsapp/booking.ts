@@ -1,10 +1,11 @@
-import type { whatsapp_messages as Message } from '@prisma/client'
+import type { Prisma, whatsapp_messages as Message } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { createClientOrder } from '@/lib/order-creation'
 import { shipmentRequestKey } from '@/lib/shipment-booking'
 import { delhiveryService } from '@/lib/delhivery'
 import { BookingError } from '@/lib/booking-error'
 import { open, reply, type Envelope } from './meta'
+import { bookingNotice, orderCreated } from './feedback'
 import { finish } from './conversation'
 import { clean, missing, type Fields } from './fields'
 import type { Context } from './context'
@@ -27,23 +28,27 @@ export async function book(m: Message, c: Context) {
         data: { status, orderId, version: { increment: 1 } },
       })
       await finish(tx, m, r.id)
-      await reply(tx, m.senderId, m.key, { text: r.id + ' · ' + text, version: r.version + 1 }, r.id)
+      await reply(
+        tx,
+        m.senderId,
+        m.key,
+        {
+          text: bookingNotice(status, text) + '\n' + r.id,
+          version: r.version + 1,
+          feedback: status,
+        },
+        r.id,
+      )
     })
+  const courierName = c.options.courier.find((o) => o.id === d.courier)?.label || d.courier
   const success = (id: number, awb: string | null | undefined) =>
-    settle(
-      'COMPLETED',
-      'Order #' +
-        id +
-        ' created. ' +
-        (awb ? 'AWB ' + awb + '. Waybill ready in View Orders.' : 'Tracking pending. See View Orders.'),
-      id,
-    )
+    settle('COMPLETED', orderCreated(id, awb, courierName), id)
   const uncertain = async () => {
     const claim = await lookup()
     const reference = claim?.carrierOrderId || claim?.reference
     return settle(
       'BOOKING_UNCONFIRMED',
-      'Booking unconfirmed. Do not rebook.' +
+      'Do not rebook.' +
         (reference ? ' Courier reference ' + reference + '.' : '') +
         ' Contact support: ' +
         process.env.WA_SUPPORT,
@@ -133,4 +138,44 @@ export async function book(m: Message, c: Context) {
     }
     throw e
   }
+}
+
+// Last-resort worker failure. Check the committed carrier claim before deciding
+// whether it is safe to report a failure. Never retry shipment creation here.
+export async function reportExhaustedBooking(tx: Prisma.TransactionClient, m: Message) {
+  if (!m.requestId) return
+  const r = await tx.whatsapp_order_requests.findFirst({
+    where: { id: m.requestId, senderId: m.senderId, status: 'BOOKING' },
+    select: { clientId: true, version: true, sender: { select: { userId: true } } },
+  })
+  if (!r) return
+  const requestKey = shipmentRequestKey(r.clientId, r.sender.userId, 'whatsapp:' + m.requestId)
+  const claim = await tx.shipment_bookings.findUnique({ where: { requestKey, clientId: r.clientId } })
+  const order = claim?.orderId
+    ? await tx.orders.findFirst({
+        where: { id: claim.orderId, clientId: r.clientId },
+        select: { id: true, tracking_id: true, courier_service: true },
+      })
+    : null
+  const status = order ? 'COMPLETED' : claim ? 'BOOKING_UNCONFIRMED' : 'FAILED'
+  const text = order
+    ? orderCreated(order.id, order.tracking_id || claim?.awb, order.courier_service)
+    : bookingNotice(
+        status,
+        claim
+          ? 'Do not rebook. Contact ' + process.env.WA_SUPPORT
+          : 'Check the request in Scan2Ship or contact ' + process.env.WA_SUPPORT,
+      )
+  const version = r.version + 1
+  await tx.whatsapp_order_requests.update({
+    where: { id: m.requestId, version: r.version, status: 'BOOKING' },
+    data: { status, version, orderId: order?.id },
+  })
+  await reply(
+    tx,
+    m.senderId,
+    m.key,
+    { text: text + '\n' + m.requestId, version, feedback: status },
+    m.requestId,
+  )
 }

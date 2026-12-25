@@ -50,6 +50,7 @@ export type Choice = { id: string; title: string }
 export type Envelope = {
   text: string
   choices?: Choice[]
+  feedback?: string
   action?: string
   version?: number
   fields?: Record<string, string>
@@ -228,7 +229,20 @@ export async function ingest(event: Event) {
   return queued
 }
 
-export async function send(destination: { recipient: string } | { to: string }, body: Envelope) {
+type Destination = { recipient: string } | { to: string }
+
+export async function sendReaction(destination: Destination, messageId: string, emoji: string) {
+  await postMessage(
+    destination,
+    {
+      type: 'reaction',
+      reaction: { message_id: messageId, emoji },
+    },
+    2500,
+  )
+}
+
+export async function send(destination: Destination, body: Envelope, quote?: string | null) {
   const choices = body.choices?.slice(0, 10)
   const buttons = choices && choices.length <= 3 && choices.every((c) => c.title.length <= 20)
   const message = choices?.length
@@ -246,6 +260,15 @@ export async function send(destination: { recipient: string } | { to: string }, 
         },
       }
     : { type: 'text', text: { body: body.text.slice(0, 4096) } }
+  return postMessage(destination, message, 15000, quote)
+}
+
+async function postMessage(
+  destination: Destination,
+  message: object,
+  timeout: number,
+  quote?: string | null,
+): Promise<string> {
   const res = await fetch(
     'https://graph.facebook.com/' + process.env.WA_VERSION + '/' + process.env.WA_PHONE_ID + '/messages',
     {
@@ -256,11 +279,18 @@ export async function send(destination: { recipient: string } | { to: string }, 
         recipient_type: 'individual',
         ...destination,
         ...message,
+        ...(quote ? { context: { message_id: quote } } : {}),
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(timeout),
       redirect: 'error',
     },
   )
+  // A deleted or invalid quote must not swallow the actual receipt. Only fall
+  // back on an explicit rejection, never on an ambiguous network timeout.
+  if (quote && res.status === 400) {
+    const code = (await res.json().catch(() => null))?.error?.code
+    if (code === 131009 || code === 100) return postMessage(destination, message, timeout)
+  }
   if (!res.ok) throw Error('WhatsApp delivery failed')
   const id = (await res.json()).messages?.[0]?.id
   if (!id) throw Error('Missing WhatsApp receipt')

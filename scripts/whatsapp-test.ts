@@ -24,6 +24,7 @@ async function run() {
     JWT_SECRET: randomUUID(),
     WA_ENABLED: 'true',
     WA_VERSION: 'v25.0',
+    WA_APP_ORIGIN: 'https://pilot.example.test',
     WA_SECRET: 'mock',
     WA_VERIFY: 'local',
     WA_TOKEN: 'mock',
@@ -62,7 +63,11 @@ async function run() {
     phoneOnly = false,
     identityOnly = false,
     fields: Record<string, string> = {}
-  const sent: { text: string; id: string; choices?: { id: string }[] }[] = []
+  const reactions: { message_id: string; emoji: string }[] = []
+  let rejectBooking = false
+  let rejectQuote = false
+  let rejectReaction = false
+  const sent: { text: string; id: string; quote?: string; choices?: { id: string }[] }[] = []
   // Exercise the real SDK's publish, CloudEvent parsing and acknowledgement.
   // Only the queue service's HTTP boundary is simulated.
   const signals: { id: string; body: string; delay: number }[] = []
@@ -112,7 +117,14 @@ async function run() {
       assert.equal(msg.to, identityOnly ? undefined : phone)
       assert.equal(msg.recipient, identityOnly ? staff : undefined)
       const receipt = id()
+      if (msg.type === 'reaction') {
+        if (rejectReaction) throw Error('Simulated reaction outage')
+        reactions.push(msg.reaction)
+        return Response.json({ messages: [{ id: receipt }] })
+      }
+      if (rejectQuote && msg.context) return Response.json({ error: { code: 131009 } }, { status: 400 })
       sent.push({
+        quote: msg.context?.message_id,
         text: msg.text?.body || msg.interactive.body.text,
         id: receipt,
         choices:
@@ -138,6 +150,7 @@ async function run() {
       return Response.json({ delivery_codes: [{ postal_code: { city: 'Salem' } }] })
     if (String(url).includes('/cmu/create')) {
       bookings++
+      if (rejectBooking) return Response.json({ success: false, packages: [{ status: 'Fail' }] })
       if (timeout) throw Error('Unknown result')
       return Response.json({ success: true, packages: [{ waybill: 'AWB' + bookings }] })
     }
@@ -406,6 +419,8 @@ async function run() {
   assert.equal(signals.length, 0)
   await drain()
   assert.equal(sent.length, 1)
+  assert.equal(sent[0].quote, undefined)
+  assert.equal(reactions.length, 0)
   const base = { name: 'Priya', address: '123 Main road', city: 'Salem', state: 'Tamil Nadu' }
   fields = base
   const first = id()
@@ -415,10 +430,38 @@ async function run() {
   await drain()
   const question = sent.at(-1)!
   assert.match(question.text, /PIN/)
+  assert.equal(question.quote, first)
+  assert.deepEqual(reactions, [
+    { message_id: first, emoji: '⏳' },
+    { message_id: first, emoji: '❓' },
+  ])
   await say('9000000001', question.id)
   assert.match(sent.at(-1)!.text, /PIN/)
   await say('636010')
-  assert.match(sent.at(-1)!.text, /AWB1/)
+  const success = sent.at(-1)!
+  assert.match(success.text, /AWB1/)
+  assert.equal(success.quote, first)
+  assert(reactions.every((x) => x.message_id === first))
+  assert.equal(reactions.at(-1)?.emoji, '✅')
+  const firstOrder = await prisma.orders.findFirstOrThrow({ where: { clientId } })
+  const linkUrl = 'https://pilot.example.test/view-orders/' + firstOrder.id
+  assert(success.text.includes('✅ *Order #' + firstOrder.id + ' created*'))
+  assert(success.text.includes('View order: ' + linkUrl + '\n'))
+  assert(success.text.includes('Download waybill: ' + linkUrl + '?download=waybill'))
+  const orderRoute = await import('../src/app/api/orders/[id]/route')
+  const labelRoute = await import('../src/app/api/orders/[id]/waybill/route')
+  const orderParams = { params: Promise.resolve({ id: String(firstOrder.id) }) }
+  for (const route of [orderRoute, labelRoute]) {
+    assert.equal((await route.GET(adminRequest(otherUser), orderParams)).status, 404)
+    assert.equal((await route.GET(new NextRequest(url), orderParams)).status, 401)
+    const allowed = await route.GET(adminRequest(userId), orderParams)
+    assert.equal(allowed.status, 200)
+    if (route === labelRoute) {
+      assert.match(allowed.headers.get('content-disposition') || '', /attachment/)
+      assert.match(await allowed.text(), /Priya/)
+    }
+  }
+  console.log('PASS original-address feedback, authenticated receipt and tenant-scoped waybill')
   assert.equal(await orders(), 1)
   assert.equal(await count(), 2)
   assert.equal(ai, 1)
@@ -430,7 +473,10 @@ async function run() {
   const select = await say('636011')
   assert.equal(select.choices?.length, 2)
   await say(select.choices![1].id, select.id, true)
+  assert.equal(sent.at(-1)?.quote, a.quote)
+  assert.notEqual(a.quote, b.quote)
   await say('636012', b.id)
+  assert.equal(sent.at(-1)?.quote, b.quote)
   assert.equal(await orders(), 3)
   assert.equal(
     (await prisma.orders.findFirstOrThrow({ where: { clientId, mobile: '9000000002' } })).pincode,
@@ -442,7 +488,9 @@ async function run() {
   await say(addr + '9000000001 636010 COD')
   const dupe = await say('1499')
   assert.match(dupe.text, /Recent/)
+  assert.equal(reactions.at(-1)?.emoji, '⚠️')
   await say('CANCEL', dupe.id)
+  assert.deepEqual(reactions.at(-1), { message_id: dupe.quote, emoji: '🚫' })
   assert.equal(bookings, 3)
   assert.equal((await (await dashboard(undefined, otherUser)).json()).requests.length, 0)
   const sender = await prisma.whatsapp_senders.findFirstOrThrow({ where: { clientId } })
@@ -468,6 +516,7 @@ async function run() {
   await manage(clientId, { action: 'edit', id: sender.id, automatic: false })
   fields = { ...base, mobile: '9000000004', pincode: '636010' }
   const confirm = await say(addr + '9000000004 636010')
+  assert.equal(reactions.at(-1)?.emoji, '🟠')
   const draft = await prisma.whatsapp_order_requests.findFirstOrThrow({
     where: { clientId, status: 'AWAITING_CONFIRMATION' },
   })
@@ -490,6 +539,9 @@ async function run() {
   const last = await say(addr + '9000000005 636010')
   await say('CONFIRM', last.id)
   assert.match(sent.at(-1)!.text, /unconfirmed/)
+  assert.match(sent.at(-1)!.text, /Do not rebook/)
+  assert.deepEqual(reactions.at(-1), { message_id: last.quote, emoji: '⚠️' })
+  assert(!sent.at(-1)!.text.includes('/view-orders/'))
   await say('CONFIRM', last.id)
   assert.equal(bookings, 5)
   await maintenance()
@@ -511,7 +563,14 @@ async function run() {
   await prisma.client_credits.update({ where: { clientId }, data: { balance: 10 } })
   const options = await say('RESUME', stopped.id)
   assert(options.choices?.some((o) => o.id === 'ACT:manual'))
+  rejectReaction = true
+  rejectQuote = true
   const manual = await say('ACT:manual', options.id, true)
+  rejectReaction = false
+  rejectQuote = false
+  assert.equal(manual.quote, undefined)
+  assert.match(manual.text, /Download waybill/)
+  console.log('PASS reaction and quote failures leave manual booking and receipt intact')
   assert.match(manual.text, /Tracking pending/)
   assert.equal(await orders(), 5)
   assert.equal(bookings, 5)
@@ -572,6 +631,60 @@ async function run() {
   const hidden = await (await manage(clientId, { action: 'add', phone, userId, automatic: true })).json()
   assert(hidden.code)
   assert.match((await say(hidden.code)).text, /linked to Scan2Ship/)
+
+  // A definitive rejection must be distinct from a timeout, even with a phone-hidden sender.
+  await prisma.client_credits.update({ where: { clientId }, data: { balance: 30 } })
+  fields = { ...base, mobile: '9000000012', pincode: '636010' }
+  const rejected = await say(addr + fields.mobile + ' 636010')
+  rejectBooking = true
+  const failedReceipt = await say('ACT:delhivery', rejected.id, true)
+  rejectBooking = false
+  assert.match(failedReceipt.text, /❌ .*Order not created/)
+  assert.equal(failedReceipt.quote, rejected.quote)
+  assert.deepEqual(reactions.at(-1), { message_id: rejected.quote, emoji: '❌' })
+  assert(!failedReceipt.text.includes('/view-orders/'))
+  assert.equal(await orders(), 7)
+  await say('CANCEL', failedReceipt.id)
+  // A delayed retry of an old prompt cannot overwrite the cancellation.
+  const reactionCount = reactions.length
+  await prisma.whatsapp_messages.update({
+    where: { metaId: rejected.id },
+    data: { state: 'queued', attempts: 0, availableAt: new Date(0) },
+  })
+  assert(await tick())
+  assert.equal(reactions.length, reactionCount)
+  assert.equal(await orders(), 7)
+  console.log('PASS rejection, cancellation, phone-hidden reactions and stale retry protection')
+
+  // Reproduce exhausted delivery attempts without contacting any carrier.
+  // Roll back each fixture so the real test requests and debits are untouched.
+  const { reportExhaustedBooking } = await import('../src/lib/whatsapp/booking')
+  const rollback = new Error('rollback fixture')
+  for (const status of ['COMPLETED', 'BOOKING_UNCONFIRMED', 'FAILED']) {
+    const job = await prisma.whatsapp_messages.findFirstOrThrow({
+      where: {
+        direction: 'book',
+        request: { clientId, status: status === 'FAILED' ? 'CANCELLED' : status },
+      },
+    })
+    await assert.rejects(
+      prisma.$transaction(async (tx) => {
+        await tx.whatsapp_order_requests.update({
+          where: { id: job.requestId! },
+          data: { status: 'BOOKING', orderId: null },
+        })
+        const key = 'recovery:' + job.key
+        await reportExhaustedBooking(tx, { ...job, key })
+        const message = await tx.whatsapp_messages.findUniqueOrThrow({ where: { key: 'out:' + key } })
+        const receipt = open<{ feedback: string; text: string }>(message.payload)
+        assert.equal(receipt.feedback, status)
+        assert.equal(receipt.text.includes('/view-orders/'), status === 'COMPLETED')
+        throw rollback
+      }),
+      (error: unknown) => error === rollback,
+    )
+  }
+  console.log('PASS final attempt distinguishes saved orders, uncertain bookings and confirmed failures')
 
   // A committed job survives a failed publish. Only authenticated cron runs can reclaim it.
   const initialReplies = sent.length

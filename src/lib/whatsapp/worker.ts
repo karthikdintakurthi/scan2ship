@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { whatsapp_messages as Message } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { configured, open, seal, send, type Envelope } from './meta'
-import { context } from './context'
+import { destination, react } from './feedback'
+import { context, type Context } from './context'
 import { closed, processInput, week } from './conversation'
-import { book } from './booking'
+import { book, reportExhaustedBooking } from './booking'
 import { notifyWorker } from './queue'
 
 // PostgreSQL is both the durable inbox and outbox. Claim the first job per client,
@@ -31,6 +32,44 @@ async function claim() {
   return rows[0]
 }
 
+// Look up the original address, never the latest correction, confirmation or
+// dashboard action. No message IDs are accepted from the text of a request.
+async function applyFeedbackAndGetQuote(m: Message, c: Context, body: Envelope) {
+  if (!m.requestId) return null
+  try {
+    const request = await prisma.whatsapp_order_requests.findFirst({
+      where: { id: m.requestId, clientId: c.s.clientId, senderId: m.senderId },
+      select: {
+        status: true,
+        version: true,
+        orderId: true,
+        messages: {
+          where: { direction: 'in', senderId: m.senderId },
+          orderBy: { id: 'asc' },
+          take: 1,
+          select: { metaId: true },
+        },
+      },
+    })
+    const original = request?.messages[0]?.metaId
+    if (!request || !original) return null
+    // Old outbox entries can be retried after a newer reply or a cancellation.
+    if (
+      body.feedback &&
+      m.attempts === 1 &&
+      body.version === request.version &&
+      body.feedback === request.status &&
+      (request.status !== 'COMPLETED' || request.orderId)
+    ) {
+      await react(c, original, request.status)
+    }
+    return original
+  } catch {
+    console.warn('WhatsApp address feedback unavailable', { id: m.id })
+    return null
+  }
+}
+
 export async function tick() {
   if (!configured()) throw Error('WhatsApp configuration missing')
   const m = await claim()
@@ -48,15 +87,14 @@ export async function tick() {
         })
       await end('blocked')
     } else if (m.direction === 'out') {
-      // A verification webhook can carry both identifiers. Use the phone Meta verified when available.
-      const target = c.s.verifiedPhone
-        ? { to: c.s.verifiedPhone }
-        : c.s.identity
-          ? { recipient: c.s.identity }
-          : null
-      if (!target || !c.s.lastInbound || Date.now() - c.s.lastInbound.getTime() >= 86400000)
-        await end('window_closed')
-      else await end('sent', await send(target, open<Envelope>(m.payload)))
+      const target = destination(c.s)
+      if (!target) await end('window_closed')
+      else {
+        const body = open<Envelope>(m.payload)
+        const quote = await applyFeedbackAndGetQuote(m, c, body)
+        if (!destination(c.s)) await end('window_closed')
+        else await end('sent', await send(target, body, quote))
+      }
     } else if (
       m.direction === 'dashboard' &&
       !(await prisma.users.findFirst({
@@ -70,8 +108,12 @@ export async function tick() {
       }))
     )
       await end('blocked')
-    else if (m.direction === 'book') await book(m, c)
-    else await processInput(m, c)
+    else if (m.direction === 'book') {
+      const body = open<Envelope>(m.payload)
+      if (m.attempts === 1 && body.version && body.version > 1 && destination(c.s))
+        await applyFeedbackAndGetQuote(m, c, { ...body, feedback: 'BOOKING' })
+      await book(m, c)
+    } else await processInput(m, c)
   } catch {
     const failed = m.attempts >= 3
     const delaySeconds = 5 * m.attempts
@@ -85,10 +127,7 @@ export async function tick() {
         },
       })
       if (saved.count && failed && m.direction === 'book') {
-        await tx.whatsapp_order_requests.updateMany({
-          where: { id: m.requestId!, status: 'BOOKING' },
-          data: { status: 'FAILED', version: { increment: 1 } },
-        })
+        await reportExhaustedBooking(tx, m)
       }
       return saved.count > 0 && !failed
     })

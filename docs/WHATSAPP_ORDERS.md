@@ -17,12 +17,30 @@ createdb scan2ship_booking_wa1
 export WA_TEST_DATABASE_URL=postgresql://localhost/scan2ship_booking_wa1
 DATABASE_URL="$WA_TEST_DATABASE_URL" npx prisma db push --skip-generate
 npm run test:whatsapp
-DATABASE_URL="$WA_TEST_DATABASE_URL" npm test -- --runInBand whatsapp-orders
+DATABASE_URL="$WA_TEST_DATABASE_URL" npm test -- --runInBand whatsapp-orders whatsapp-admin whatsapp-receipt
 ```
 
 Use db push only on an empty throwaway database. The migration for an existing installation is `prisma/migrations/20261225190000_whatsapp_orders/migration.sql`. It adds four tables and leaves existing order records intact.
 
 The test exercises delivery, duplicate notifications, delayed retries, expired leases, recovery after a failed publish, access checks and disabled-mode web orders. For a separate local Meta pilot with plain Next.js outside Vercel, run `npm run whatsapp:worker` against the isolated local database. The polling script is a local fallback. Never start it alongside deployed processing.
+
+## Order feedback
+
+The bot quotes the original address in request replies and updates its [WhatsApp reaction](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/reaction-messages) as the request progresses. HELP, linking and the multi-order selection menu have no address target.
+
+| Reaction | Meaning |
+| --- | --- |
+| ⏳ | Extracting details or booking |
+| ❓ | Missing information or a choice |
+| 🟠 | Awaiting confirmation |
+| ⚠️ | Review needed, possible duplicate, insufficient credits or uncertain booking |
+| ✅ | Order saved with an order ID. Tracking may still be pending. |
+| ❌ | Booking failed without a saved order or unresolved carrier claim |
+| 🚫 | Request cancelled |
+
+Reactions are best effort and use the same verified sender and 24-hour window as replies. A failed reaction does not trigger rebooking. Use the written receipt or STATUS to confirm the result. For an unconfirmed booking, check with support before trying again.
+
+View order opens `/view-orders/{id}`. Download waybill adds `?download=waybill` and requests the existing printable HTML waybill after login. Both links use the normal order access checks and contain no credentials. If automatic downloads are blocked, tap Download waybill on the order page. Only a confirmed AWB indicates that a tracking number has been assigned.
 
 ## Vercel deployment checklist
 
@@ -44,6 +62,7 @@ The test exercises delivery, duplicate notifications, delayed retries, expired l
 | WA_VERIFY | Random callback verification token. Generate privately and enter the same value in Meta. |
 | WA_TOKEN | Temporary test access token, then a dedicated system-user token for production |
 | WA_VAULT | Independent 32-byte encryption key encoded as 64 hex characters. Generate privately with openssl rand -hex 32 and keep a recovery copy. |
+| WA_APP_ORIGIN | Optional trusted HTTPS origin for order and waybill links. Defaults to https://app.scan2ship.in in production. Use the local app origin during development, e.g. http://localhost:3001. |
 | WA_SUPPORT | Monitored support contact or link used in HELP and exception messages |
 | OPENAI_API_KEY, WA_MODEL | Existing OpenAI integration, optional model override. Default gpt-4o-mini. |
 | DATABASE_URL, ENCRYPTION_KEY | Shared deployment database and existing application key for carrier credentials |
