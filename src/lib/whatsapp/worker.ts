@@ -44,10 +44,11 @@ export async function tick() {
         })
       await end('blocked')
     } else if (m.direction === 'out') {
-      const target = c.s.identity
-        ? { recipient: c.s.identity }
-        : c.s.verifiedPhone
-          ? { to: c.s.verifiedPhone }
+      // A verification webhook can carry both identifiers. Use the phone Meta verified when available.
+      const target = c.s.verifiedPhone
+        ? { to: c.s.verifiedPhone }
+        : c.s.identity
+          ? { recipient: c.s.identity }
           : null
       if (!target || !c.s.lastInbound || Date.now() - c.s.lastInbound.getTime() >= 86400000)
         await end('window_closed')

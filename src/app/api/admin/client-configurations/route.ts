@@ -1,3 +1,4 @@
+import { retiredWhatsAppConfig } from '@/lib/retired-whatsapp-config';
 import { NextRequest, NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -47,6 +48,7 @@ export async function GET(request: NextRequest) {
         },
         // Include all client configurations
         client_config: {
+          where: { NOT: retiredWhatsAppConfig },
           orderBy: {
             category: 'asc'
           }

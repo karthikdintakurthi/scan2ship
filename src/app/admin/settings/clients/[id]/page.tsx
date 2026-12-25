@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import WhatsAppSettings from '@/components/WhatsAppSettings';
 
 interface Client {
   id: string;
@@ -567,7 +568,10 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
             <h1 className="text-3xl font-bold text-gray-900">Client Settings</h1>
             <p className="text-gray-600 mt-2">{config.client.companyName} - Configuration Management</p>
           </div>
-          <div className="flex space-x-3">
+          <div className="flex flex-wrap gap-3">
+            {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && currentUser.role === 'master_admin' && (
+              <a href="#whatsapp" className="text-emerald-700 font-medium py-2">WhatsApp settings</a>
+            )}
             <Link
               href="/admin/settings"
               className="bg-gray-600 text-white px-4 py-2 rounded-md hover:bg-gray-700 transition-colors"
@@ -700,6 +704,10 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
 
 
         </div>
+
+        {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && currentUser.role === 'master_admin' && config.client.id === clientId && (
+          <WhatsAppSettings key={clientId} clientId={clientId} companyName={config.client.companyName} />
+        )}
 
         <Link href={`/admin/dtdc?clientId=${encodeURIComponent(clientId)}`} className="inline-block mb-4 text-blue-700 font-medium">
           Configure DTDC API for this client →

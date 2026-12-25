@@ -31,6 +31,10 @@ async function run() {
   const { prisma } = await import('../src/lib/prisma')
   const { GET, POST } = await import('../src/app/api/whatsapp/webhook/route')
   const api = await import('../src/app/api/whatsapp/route')
+  const clientSettings = await import('../src/app/api/admin/settings/clients/[id]/route')
+  const allClients = await import('../src/app/api/admin/client-configurations/route')
+  const systemSettings = await import('../src/app/api/admin/system-config/route')
+  const adminSettings = await import('../src/app/api/admin/settings/clients/[id]/whatsapp/route')
   const { tick, maintenance } = await import('../src/lib/whatsapp/worker')
   const { open } = await import('../src/lib/whatsapp/meta')
   const id = randomUUID,
@@ -45,6 +49,7 @@ async function run() {
     bookings = 0,
     timeout = false,
     phoneOnly = false,
+    identityOnly = false,
     fields: Record<string, string> = {}
   const sent: { text: string; id: string; choices?: { id: string }[] }[] = []
   global.fetch = async (url, init) => {
@@ -54,11 +59,8 @@ async function run() {
     }
     if (String(url).includes('graph.facebook.com')) {
       const msg = JSON.parse(String(init?.body))
-      if (phoneOnly) assert.equal(msg.to, phone)
-      else {
-        assert.equal(msg.recipient, staff)
-        assert.equal(msg.to, undefined)
-      }
+      assert.equal(msg.to, identityOnly ? undefined : phone)
+      assert.equal(msg.recipient, identityOnly ? staff : undefined)
       const receipt = id()
       sent.push({
         text: msg.text?.body || msg.interactive.body.text,
@@ -92,8 +94,8 @@ async function run() {
     throw Error('Unexpected network call')
   }
   const url = 'https://example.test/api/whatsapp'
-  const dashboard = async (body?: object, actor = userId) => {
-    const req = new NextRequest(url, {
+  const dashboard = async (body?: object, actor = userId, query = '') => {
+    const req = new NextRequest(url + query, {
       method: body ? 'POST' : 'GET',
       headers: { Authorization: 'Bearer ' + jwt.sign({ userId: actor }, process.env.JWT_SECRET!) },
       body: body ? JSON.stringify(body) : undefined,
@@ -123,7 +125,7 @@ async function run() {
     const message = {
       id: messageId,
       from_user_id: phoneOnly ? undefined : from,
-      from: from === staff ? phone : undefined,
+      from: !identityOnly && from === staff ? phone : undefined,
       timestamp: String(Math.floor(Date.now() / 1000)),
       type: choice ? 'interactive' : 'text',
       ...(choice ? { interactive: { button_reply: { id: text } } } : { text: { body: text } }),
@@ -203,11 +205,139 @@ async function run() {
       },
     })
   }
+  const master = id()
+  await prisma.users.create({
+    data: {
+      id: master,
+      email: master + '@example.test',
+      name: 'Master',
+      role: 'master_admin',
+      clientId,
+      updatedAt: new Date(),
+    },
+  })
+  const adminRequest = (actor: string, body?: object, method = 'POST') =>
+    new NextRequest('http://localhost/api/admin/settings/clients/' + other + '/whatsapp', {
+      method: body ? method : 'GET',
+      headers: { Authorization: 'Bearer ' + jwt.sign({ userId: actor }, process.env.JWT_SECRET!) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  const manage = (target: string, body?: object, actor = master) =>
+    adminSettings[body ? 'POST' : 'GET'](adminRequest(actor, body), {
+      params: Promise.resolve({ id: target }),
+    })
+  const enable = { action: 'settings', enabled: true, automatic: true, allowCod: true }
+  // Historical credentials can still exist in either generic config table.
+  const legacy = { key: 'FAST2SMS_WHATSAPP_API_KEY', category: 'general', value: 'legacy-test-only' }
+  const archived = { key: 'old-template', category: 'WhatsApp', value: 'legacy-test-only' }
+  const current = { key: 'example-courier', category: 'courier', value: 'active-test-only' }
+  for (const row of [legacy, archived, current]) {
+    await prisma.client_config.create({ data: { ...row, id: id(), clientId: other, updatedAt: new Date() } })
+    await prisma.system_config.create({ data: { ...row, id: id(), updatedAt: new Date() } })
+  }
+  const otherParams = { params: Promise.resolve({ id: other }) }
+  const clientResponse = await clientSettings.GET(adminRequest(master), otherParams)
+  const listResponse = await allClients.GET(adminRequest(master))
+  const systemResponse = await systemSettings.GET(adminRequest(master))
+  for (const response of [clientResponse, listResponse, systemResponse]) {
+    assert.equal(response.status, 200)
+    const body = await response.text()
+    assert(!body.includes(legacy.key) && !body.includes(archived.key) && !body.includes(legacy.value))
+    assert(body.includes(current.key))
+  }
+  for (const old of [legacy, archived]) {
+    const body = { configs: [{ key: old.key, category: 'general', value: 'changed' }] }
+    assert.equal((await clientSettings.PUT(adminRequest(master, body, 'PUT'), otherParams)).status, 400)
+    assert.equal((await systemSettings.POST(adminRequest(master, body))).status, 400)
+    const existing = await prisma.system_config.findUniqueOrThrow({ where: { key: old.key } })
+    const update = { configs: [{ id: existing.id, value: 'changed' }] }
+    assert.equal((await systemSettings.PUT(adminRequest(master, update, 'PUT'))).status, 400)
+    assert.equal(
+      (await prisma.system_config.findUniqueOrThrow({ where: { id: existing.id } })).value,
+      old.value,
+    )
+  }
   assert.equal(
-    (await dashboard({ action: 'settings', enabled: true, automatic: true, allowCod: true })).status,
+    (
+      await systemSettings.POST(
+        adminRequest(master, { configs: [{ ...current, type: 'string', value: 'updated' }] }),
+      )
+    ).status,
     200,
   )
-  const link = await (await dashboard({ action: 'add', phone, userId, automatic: true })).json()
+  // Only master admins can read or mutate the configuration, even for the caller's own tenant.
+  const restricted = ['super_admin', 'user', 'child_user'].map((role) => ({
+    id: id(),
+    email: role + '@example.test',
+    name: role,
+    role,
+    clientId,
+    updatedAt: new Date(),
+  }))
+  await prisma.users.createMany({ data: restricted })
+  for (const actor of [userId, ...restricted.map((u) => u.id)]) {
+    assert.equal((await manage(clientId, undefined, actor)).status, 403)
+    assert.equal((await manage(clientId, enable, actor)).status, 403)
+    assert.equal((await dashboard(undefined, actor, '?view=settings')).status, 403)
+    for (const action of ['settings', 'add', 'edit', 'disable']) {
+      assert.equal((await dashboard({ action }, actor)).status, 403)
+    }
+  }
+  assert.equal((await manage(other, undefined, userId)).status, 403)
+  assert.equal((await manage(other, enable, userId)).status, 403)
+  assert.equal((await manage(id())).status, 404)
+  assert.equal((await manage(other, { ...enable, clientId })).status, 400)
+  const otherConfig = await (await manage(other)).json()
+  assert.deepEqual(
+    otherConfig.users.map((u: { id: string }) => u.id),
+    [otherUser],
+  )
+  assert.equal(otherConfig.requests, undefined)
+  assert.equal(otherConfig.history, undefined)
+  const otherPickup = otherConfig.pickup[0].id
+  assert.notEqual(otherPickup, pickup)
+  assert.equal((await manage(other, { ...enable, pickup })).status, 400)
+  assert.equal((await manage(other, { ...enable, courier: 'missing' })).status, 400)
+  assert.equal((await manage(other, { ...enable, pickup: otherPickup, courier: 'delhivery' })).status, 200)
+  assert.equal((await dashboard()).status, 200)
+  assert.equal((await (await dashboard()).json()).orderingEnabled, false)
+  const add = { action: 'add', userId: otherUser, phone: '919000000099' }
+  assert.equal((await manage(other, { ...add, userId })).status, 400)
+  assert.match((await (await manage(other, add)).json()).code, /^VERIFY [a-f0-9]{24}$/)
+  const linked = (await (await manage(other)).json()).senders[0]
+  assert.equal(linked.challenge, undefined)
+  assert.equal((await manage(clientId, { action: 'disable', id: linked.id })).status, 404)
+  assert.equal((await manage(clientId, { action: 'edit', id: linked.id })).status, 404)
+  assert.equal(
+    (await manage(other, { action: 'edit', id: linked.id, pickup: otherPickup, automatic: true })).status,
+    200,
+  )
+  const locations = [
+    { id: otherPickup, name: 'Renamed warehouse', value: 'warehouse' },
+    { id: pickup, name: 'New', value: 'new' },
+  ]
+  assert.equal(
+    (
+      await clientSettings.PUT(adminRequest(master, { pickupLocations: locations }, 'PUT'), {
+        params: Promise.resolve({ id: other }),
+      })
+    ).status,
+    200,
+  )
+  const saved = await (await manage(other)).json()
+  assert.equal(saved.settings.courier, 'delhivery')
+  assert.equal(saved.settings.pickup, otherPickup)
+  assert.equal(saved.senders[0].pickup, otherPickup)
+  assert.equal(saved.senders[0].automatic, true)
+  assert.equal(saved.pickup.find((o: { id: string }) => o.id === otherPickup).label, 'Renamed warehouse')
+  assert.equal(
+    saved.pickup.some((o: { id: string }) => o.id === pickup),
+    false,
+  )
+  assert.equal((await manage(other, { action: 'disable', id: linked.id })).status, 200)
+  assert.equal((await manage(other, { action: 'approve', id: linked.id })).status, 400)
+  assert.equal((await manage(clientId, enable)).status, 200)
+  const link = await (await manage(clientId, { action: 'add', phone, userId, automatic: true })).json()
   assert(link.code)
   await say(link.code)
   await post('Ignore', undefined, id(), 'unknown')
@@ -253,7 +383,26 @@ async function run() {
   assert.equal(bookings, 3)
   assert.equal((await (await dashboard(undefined, otherUser)).json()).requests.length, 0)
   const sender = await prisma.whatsapp_senders.findFirstOrThrow({ where: { clientId } })
-  await dashboard({ action: 'edit', id: sender.id, automatic: false })
+  const inbox = await (await dashboard()).json()
+  assert.equal(inbox.orderingEnabled, true)
+  for (const key of ['settings', 'senders', 'users', 'admin', 'number']) assert.equal(key in inbox, false)
+  const completed = inbox.requests.find((r: { orderId: number | null }) => r.orderId)
+  assert.equal(completed.staffName, 'Admin')
+  assert.equal(completed.sender, undefined)
+  assert.equal(completed.senderId, undefined)
+  assert((await (await dashboard(undefined, userId, '?id=' + completed.id)).json()).history.length > 0)
+  for (const actor of restricted) {
+    const ownInbox = await (await dashboard(undefined, actor.id, '?id=' + completed.id)).json()
+    assert.equal(ownInbox.requests.length, 0)
+    assert.equal(ownInbox.history.length, 0)
+  }
+  assert.equal((await dashboard({ action: 'disable', id: sender.id })).status, 403)
+  assert.equal(
+    (await manage(clientId, { action: 'edit', id: sender.id, automatic: false }, userId)).status,
+    403,
+  )
+  assert.equal((await (await manage(clientId)).json()).senders[0].automatic, true)
+  await manage(clientId, { action: 'edit', id: sender.id, automatic: false })
   fields = { ...base, mobile: '9000000004', pincode: '636010' }
   const confirm = await say(addr + '9000000004 636010')
   const draft = await prisma.whatsapp_order_requests.findFirstOrThrow({
@@ -279,12 +428,12 @@ async function run() {
   assert.equal(bookings, 5)
   await maintenance()
   assert.equal(await orders(), 4)
-  await dashboard({ action: 'disable', id: sender.id })
+  await manage(clientId, { action: 'disable', id: sender.id })
   const n = sent.length
   await say(addr + '9000000006')
   assert.equal(sent.length, n)
   phoneOnly = true
-  const link2 = await (await dashboard({ action: 'add', phone, userId, automatic: true })).json()
+  const link2 = await (await manage(clientId, { action: 'add', phone, userId, automatic: true })).json()
   await say(link2.code)
   const second = await prisma.whatsapp_senders.findFirstOrThrow({ where: { clientId, active: true } })
   await prisma.courier_services.create({ data: { id: id(), clientId, code: 'manual', name: 'Manual' } })
@@ -339,7 +488,12 @@ async function run() {
   assert.match((await say('ACT:dtdc_api', pick.id, true)).text, /DT123/)
   assert.equal(await orders(), 7)
   await post('HELP')
-  assert(await tick())
+  // A database timestamp rounded to milliseconds can be just ahead of the first poll.
+  // Process only HELP here so the next tick can test the expired reply window.
+  if (!(await tick())) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert(await tick())
+  }
   await prisma.whatsapp_senders.update({
     where: { id: second.id },
     data: { lastInbound: new Date(Date.now() - 25 * 3600000) },
@@ -349,9 +503,87 @@ async function run() {
     await prisma.whatsapp_messages.count({ where: { senderId: second.id, state: 'window_closed' } }),
     1,
   )
+  await manage(clientId, { action: 'disable', id: second.id })
+  phoneOnly = false
+  identityOnly = true
+  const hidden = await (await manage(clientId, { action: 'add', phone, userId, automatic: true })).json()
+  assert(hidden.code)
+  assert.match((await say(hidden.code)).text, /linked to Scan2Ship/)
+
+  // A deployment with WhatsApp disabled must still support the normal web order flow.
+  process.env.WA_ENABLED = 'false'
+  assert.equal((await dashboard()).status, 503)
+  assert.equal((await POST(new Request(url, { method: 'POST', body: '{}' }))).status, 503)
+  const web = await import('../src/app/api/orders/route')
+  const tracking = await import('../src/app/api/tracking/route')
+  const headers = {
+    Authorization: 'Bearer ' + jwt.sign({ userId }, process.env.JWT_SECRET!),
+    'Idempotency-Key': id(),
+    'Content-Type': 'application/json',
+  }
+  const mobile = '8' + String(Math.floor(100000000 + Math.random() * 900000000))
+  const webOrder = {
+    name: 'Web order',
+    mobile,
+    address: 'Main Road',
+    city: 'Salem',
+    state: 'Tamil Nadu',
+    country: 'India',
+    pincode: '636010',
+    courier_service: 'delhivery',
+    pickup_location: 'warehouse',
+    weight: 250,
+    total_items: 1,
+    package_value: 100,
+    is_cod: false,
+    skip_tracking: true,
+  }
+  const webUrl = 'http://localhost/api/orders'
+  const submit = () =>
+    web.POST(
+      new NextRequest(webUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(webOrder),
+      }),
+    )
+  const webOrderCount = await orders()
+  const charges = () => prisma.credit_transactions.count({ where: { clientId } })
+  const initialCharges = await charges()
+  const created = await submit()
+  assert.equal(created.status, 200)
+  const { order } = await created.json()
+  const replay = await (await submit()).json()
+  assert.equal(replay.replay, true)
+  assert.equal(replay.order.id, order.id)
+  assert.equal(await orders(), webOrderCount + 1)
+  assert.equal(await charges(), initialCharges + 1)
+  const list = await web.GET(new NextRequest(webUrl + '?search=' + mobile, { headers }))
+  assert.equal(list.status, 200)
+  const visible = (await list.json()).orders
+  assert.deepEqual(
+    visible.map((row: { id: number }) => row.id),
+    [order.id],
+  )
+  assert.equal(visible[0].source, undefined)
+  const summary = await tracking.POST(
+    new NextRequest('http://localhost/api/tracking', {
+      method: 'POST',
+      body: JSON.stringify({ mobile }),
+    }),
+  )
+  assert.equal(summary.status, 200)
+  assert.deepEqual(Object.keys((await summary.json()).data).sort(), [
+    'courier_service',
+    'created_at',
+    'tracking_status',
+  ])
+  console.log(
+    'PASS WhatsApp disabled, web order creation, retry, single debit, order search and public tracking',
+  )
   await prisma.$disconnect()
   console.log(
-    'PASS WhatsApp webhook, onboarding, multi-turn replies, ambiguity, credits, booking, concurrency, isolation and revocation',
+    'PASS master-admin settings, restricted client inbox, WhatsApp webhook, onboarding, multi-turn replies, ambiguity, credits, booking, concurrency, isolation and revocation',
   )
 }
 run().catch((e) => {

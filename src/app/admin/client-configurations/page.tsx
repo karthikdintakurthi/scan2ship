@@ -269,7 +269,15 @@ export default function ClientConfigurationsPage() {
                     Plan: {client.subscriptionPlan} • Users: {client._count.users} • Orders: {client._count.orders}
                   </p>
                 </div>
-                <div className="flex items-center space-x-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && currentUser?.role === 'master_admin' && (
+                    <Link
+                      href={`/admin/settings/clients/${encodeURIComponent(client.id)}#whatsapp`}
+                      className="text-emerald-700 hover:text-emerald-900 text-sm font-medium"
+                    >
+                      WhatsApp settings
+                    </Link>
+                  )}
                   <button
                     onClick={() => toggleClientExpansion(client.id)}
                     className="text-blue-600 hover:text-blue-800 text-sm font-medium"

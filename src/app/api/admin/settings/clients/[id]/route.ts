@@ -1,3 +1,4 @@
+import { retiredWhatsAppConfig, isRetiredWhatsAppConfig } from '@/lib/retired-whatsapp-config';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -47,7 +48,7 @@ export async function GET(
           pickup_locations: true,
           courier_services: true,
           client_order_configs: true,
-          client_config: true,
+          client_config: { where: { NOT: retiredWhatsAppConfig } },
           _count: {
             select: {
               users: true,
@@ -324,6 +325,18 @@ export async function PUT(
 
     const { id: clientId } = await params;
     const updateData = await request.json();
+    if (updateData.configs?.length) {
+      const retired = updateData.configs.some(isRetiredWhatsAppConfig) ||
+        await prisma.client_config.findFirst({
+          where: {
+            clientId,
+            key: { in: updateData.configs.map((c: { key: string }) => c.key) },
+            ...retiredWhatsAppConfig
+          },
+          select: { id: true }
+        });
+      if (retired) return NextResponse.json({ error: 'This WhatsApp integration is retired.' }, { status: 400 });
+    }
 
     console.log(`📝 [API_ADMIN_CLIENT_CONFIG_PUT] Updating client configuration for client ${clientId}`);
 
@@ -358,13 +371,6 @@ export async function PUT(
       console.log(`📝 [API_ADMIN_CLIENT_CONFIG_PUT] Updating ${updateData.configs.length} client configs`);
       try {
         const updatePromises = updateData.configs.map(async (config: any) => {
-          let valueToStore = config.value;
-          
-          // Don't encrypt any keys - store as plain text
-          // if (config.isEncrypted && config.value && !config.value.startsWith('••••••••••••••••')) {
-          //   valueToStore = encrypt(config.value);
-          // }
-          
           return prisma.client_config.upsert({
             where: {
               clientId_key: {
@@ -373,7 +379,7 @@ export async function PUT(
               }
             },
             update: {
-              value: valueToStore,
+              value: config.value,
               isEncrypted: false, // Don't encrypt any keys
               updatedAt: new Date()
             },
@@ -381,7 +387,7 @@ export async function PUT(
               id: `config-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
               clientId,
               key: config.key,
-              value: valueToStore,
+              value: config.value,
               type: config.type,
               category: config.category,
               description: config.description,
@@ -401,35 +407,37 @@ export async function PUT(
 
     // Update pickup locations
     if (updateData.pickupLocations) {
-      // First, delete existing pickup locations
-      await prisma.pickup_locations.deleteMany({
-        where: { clientId }
-      });
-
-      // Then create new ones
-      if (updateData.pickupLocations.length > 0) {
-        console.log(`📝 [API_ADMIN_CLIENT_CONFIG_PUT] Processing pickup locations:`, {
-          count: updateData.pickupLocations.length
+      // WhatsApp defaults and staff access reference these IDs. Keep existing rows when editing.
+      const locations: { id?: string; name: string; value: string; delhiveryApiKey?: string | null }[] =
+        updateData.pickupLocations;
+      await prisma.$transaction(async (tx) => {
+        const existing = await tx.pickup_locations.findMany({
+          where: { clientId }, select: { id: true, label: true }
         });
-
-        try {
-          await prisma.pickup_locations.createMany({
-            data: updateData.pickupLocations.map((location: any) => ({
-              id: `pickup-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-              clientId,
-              value: location.value,
-              label: location.name,
-              delhiveryApiKey: location.delhiveryApiKey && !location.delhiveryApiKey.startsWith('••••••••••••••••') 
-                ? location.delhiveryApiKey  // Don't encrypt - store as plain text
-                : location.delhiveryApiKey
-            }))
-          });
-          console.log(`✅ [API_ADMIN_CLIENT_CONFIG_PUT] Successfully created ${updateData.pickupLocations.length} pickup locations`);
-        } catch (createError) {
-          console.error('❌ [API_ADMIN_CLIENT_CONFIG_PUT] Error creating pickup locations:', createError);
-          throw new Error(`Failed to create pickup locations: ${createError}`);
+        const labels = new Map(existing.map(row => [row.id, row.label]));
+        const retained = locations.filter(row => row.id && labels.has(row.id)).map(row => row.id!);
+        await tx.pickup_locations.deleteMany({ where: { clientId, id: { notIn: retained } } });
+        // Free renamed labels first, including when two locations swap names.
+        for (const row of locations) {
+          if (row.id && labels.has(row.id) && labels.get(row.id) !== row.name) {
+            await tx.pickup_locations.update({
+              where: { id: row.id, clientId }, data: { label: crypto.randomUUID() }
+            });
+          }
         }
-      }
+        for (const row of locations) {
+          const data = {
+            label: row.name,
+            value: row.value,
+            delhiveryApiKey: row.delhiveryApiKey?.startsWith('••••') ? undefined : row.delhiveryApiKey
+          };
+          if (row.id && labels.has(row.id)) {
+            await tx.pickup_locations.update({ where: { id: row.id, clientId }, data });
+          } else {
+            await tx.pickup_locations.create({ data: { ...data, id: crypto.randomUUID(), clientId } });
+          }
+        }
+      });
 
       // Clear pickup location cache for all clients since we can't target specific client cache
       console.log('🧹 [API_ADMIN_CLIENT_CONFIG_PUT] Clearing pickup location cache after update');

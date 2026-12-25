@@ -1,3 +1,4 @@
+import { retiredWhatsAppConfig, isRetiredWhatsAppConfig } from '@/lib/retired-whatsapp-config';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -110,6 +111,7 @@ export async function GET(request: NextRequest) {
 
     // Get all system configurations from database
     const configs = await prisma.system_config.findMany({
+      where: { NOT: retiredWhatsAppConfig },
       orderBy: [
         { category: 'asc' },
         { key: 'asc' }
@@ -204,6 +206,12 @@ export async function POST(request: NextRequest) {
 
     const createData = await request.json();
     const { configs } = createData;
+    if (configs.some(isRetiredWhatsAppConfig) || await prisma.system_config.findFirst({
+      where: { key: { in: configs.map((c: { key: string }) => c.key) }, ...retiredWhatsAppConfig },
+      select: { id: true }
+    })) {
+      return NextResponse.json({ error: 'This WhatsApp integration is retired.' }, { status: 400 });
+    }
 
     console.log('📝 [API_ADMIN_SYSTEM_CONFIG_POST] Creating/updating system configuration in database');
 
@@ -284,22 +292,21 @@ export async function PUT(request: NextRequest) {
 
     const updateData = await request.json();
     const { configs } = updateData;
+    if (await prisma.system_config.findFirst({
+      where: { id: { in: configs.map((c: { id: string }) => c.id) }, ...retiredWhatsAppConfig },
+      select: { id: true }
+    })) {
+      return NextResponse.json({ error: 'This WhatsApp integration is retired.' }, { status: 400 });
+    }
 
     console.log('📝 [API_ADMIN_SYSTEM_CONFIG_PUT] Updating system configuration in database');
 
     // Update each configuration
     const updatePromises = configs.map(async (config: any) => {
-      let valueToStore = config.value;
-      
-      // Don't encrypt any keys - store as plain text
-      // if (config.isEncrypted && config.value && !config.value.startsWith('••••••••••••••••')) {
-      //   valueToStore = encrypt(config.value);
-      // }
-      
       return prisma.system_config.update({
         where: { id: config.id },
         data: {
-          value: valueToStore,
+          value: config.value,
           isEncrypted: false, // Don't encrypt any keys
           updatedAt: new Date()
         }

@@ -2257,7 +2257,6 @@ export default function ClientSettingsPage() {
           <div className="flex justify-between items-center py-6">
             <div>
               <h1 className="text-3xl font-bold text-gray-900">Client Settings</h1>
-              {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && <Link href="/whatsapp#settings" className="text-emerald-700 underline">WhatsApp order settings</Link>}
               <p className="text-gray-600 mt-1">
                 {config.client.companyName} - {config.client.name}
               </p>

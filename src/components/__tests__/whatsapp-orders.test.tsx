@@ -40,15 +40,12 @@ it('shows conversation history and submits the reviewed version to the queue', a
   jest.spyOn(window, 'confirm').mockReturnValue(true)
   const fixture = {
     ...options,
-    admin: false,
-    number: '',
+    orderingEnabled: true,
     failures: [],
-    users: [],
-    senders: [],
-    settings: { enabled: true },
     requests: [
       {
         id: 'WA123456789ABC',
+        staffName: 'Store manager',
         version: 4,
         status: 'AWAITING_INFORMATION',
         missing: ['pincode'],
@@ -61,7 +58,9 @@ it('shows conversation history and submits the reviewed version to the queue', a
   render(<WhatsAppPage />)
   fireEvent.click(await screen.findByText('Test Buyer'))
   expect(await screen.findByText('Please provide the PIN')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+  expect(screen.getByText(/Store manager/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: /settings/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /settings|linking code|save sender|revoke/i })).toBeNull()
   fireEvent.change(screen.getByLabelText(/PIN code/), { target: { value: '636010' } })
   fireEvent.click(screen.getByText('Approve and create'))
   await waitFor(() =>
