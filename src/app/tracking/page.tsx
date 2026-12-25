@@ -3,9 +3,9 @@
 import { useState } from 'react'
 
 interface Order {
-  clientName: string
+  clientName?: string
   tracking_status: string | null
-  tracking_id: string | null
+  tracking_id?: string | null
   courier_service: string
   created_at: string
 }
@@ -93,17 +93,17 @@ export default function TrackingPage() {
             Track Your Orders
           </h2>
           <p className="text-gray-600">
-            Enter your mobile number and the full order reference or tracking number from your merchant.
+            Enter your mobile number to check your latest order.
             <br />
             <span className="text-sm text-gray-500">
-              Search works for both customer mobile numbers and reseller mobile numbers.
+              Use the customer or reseller number. Add a full order reference or tracking number to track a specific order.
             </span>
           </p>
         </div>
 
         {/* Search Form */}
         <div className="bg-white rounded-lg shadow-md p-6 mb-8">
-          <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-4">
+          <form onSubmit={handleSearch} className="flex flex-col sm:flex-row sm:items-end gap-4">
             <div className="flex-1">
               <label htmlFor="mobile" className="block text-sm font-medium text-gray-700 mb-2">
                 Mobile Number
@@ -112,6 +112,7 @@ export default function TrackingPage() {
                 <input
                   type="tel"
                   id="mobile"
+                  required
                   value={mobile}
                   onChange={(e) => setMobile(e.target.value)}
                   placeholder="Enter your 10-digit mobile number"
@@ -122,11 +123,11 @@ export default function TrackingPage() {
               </div>
             </div>
             <div className="flex-1">
-              <label htmlFor="reference" className="block text-sm font-medium text-gray-700 mb-2">Order reference or tracking number</label>
-              <input id="reference" required maxLength={128} value={reference} onChange={e => setReference(e.target.value)}
+              <label htmlFor="reference" className="block text-sm font-medium text-gray-700 mb-2">Order reference or tracking number (optional)</label>
+              <input id="reference" maxLength={128} value={reference} onChange={e => setReference(e.target.value)}
                 className="w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-900 focus:ring-2 focus:ring-blue-500" />
             </div>
-            <div className="sm:pt-6">
+            <div>
               <button
                 type="submit"
                 disabled={loading}
@@ -156,12 +157,14 @@ export default function TrackingPage() {
 
         {order && (
           <section aria-live="polite" className="rounded-lg bg-white p-6 text-gray-900 shadow-md">
-            <h2 className="text-xl font-semibold">{order.clientName}</h2>
+            <h2 className="text-xl font-semibold">{order.clientName ?? 'Latest order'}</h2>
             <p className="mt-1 text-sm text-gray-600">Ordered {formatDate(order.created_at)}</p>
-            <dl className="mt-5 grid gap-4 sm:grid-cols-3">
+            <dl className={`mt-5 grid gap-4 ${order.tracking_id === undefined ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
               <div><dt className="text-sm text-gray-600">Status</dt><dd className="capitalize">{order.tracking_status || 'Pending'}</dd></div>
               <div><dt className="text-sm text-gray-600">Courier</dt><dd className="capitalize">{order.courier_service.replaceAll('_', ' ')}</dd></div>
-              <div><dt className="text-sm text-gray-600">Tracking number</dt><dd className="break-all">{order.tracking_id || 'Not assigned'}</dd></div>
+              {order.tracking_id !== undefined && (
+                <div><dt className="text-sm text-gray-600">Tracking number</dt><dd className="break-all">{order.tracking_id || 'Not assigned'}</dd></div>
+              )}
             </dl>
             {carrierUrl && order.tracking_id && (
               <a href={carrierUrl} target="_blank" rel="noopener noreferrer"

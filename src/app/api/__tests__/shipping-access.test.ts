@@ -24,7 +24,7 @@ jest.mock('@/lib/delhivery-tracking', () => ({ delhiveryTrackingService: {
   getBulkTrackingDetails: jest.fn(), mapStatusToInternal: (status: string) => status
 } }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
-  orders: { findUnique: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), update: jest.fn() },
+  orders: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), update: jest.fn() },
   pickup_locations: { findMany: jest.fn() }, user_sub_groups: { findFirst: jest.fn() },
 } }))
 
@@ -39,12 +39,43 @@ beforeEach(() => {
   ;(authorizeUser as jest.Mock).mockResolvedValue({ user })
 })
 
-it('requires both identifiers and limits public tracking to shipment information', async () => {
+it.each([undefined, '', '   '])('returns only the latest shipment summary for reference %p', async reference => {
   const mobile = '9000000000'
-  expect((await track(request({ mobile }))).status).toBe(400)
+  const summary = { courier_service: 'DTDC', tracking_status: 'delivered', created_at: '2026-12-01' }
+  db.orders.findFirst.mockResolvedValue(summary)
+  const response = await track(request({ mobile: '+91 ' + mobile, reference }))
+  expect(db.orders.findFirst).toHaveBeenCalledWith({
+    where: { OR: [{ mobile }, { reseller_mobile: mobile }] },
+    orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    select: { courier_service: true, tracking_status: true, created_at: true }
+  })
+  expect(await response.json()).toEqual({ success: true, data: summary })
   expect(db.orders.findMany).not.toHaveBeenCalled()
+})
+
+it('rejects invalid mobile numbers and malformed references before searching', async () => {
+  const mobile = '9000000000'
+  for (const body of [{}, { mobile: '123' }, { mobile, reference: 42 }, { mobile, reference: 'a'.repeat(129) }]) {
+    expect((await track(request(body))).status).toBe(400)
+  }
+  expect(db.orders.findFirst).not.toHaveBeenCalled()
+  expect(db.orders.findMany).not.toHaveBeenCalled()
+})
+
+it('returns 404 for missing orders and never falls back from an unmatched or ambiguous reference', async () => {
+  const mobile = '9000000000'
+  db.orders.findFirst.mockResolvedValue(null)
+  expect((await track(request({ mobile }))).status).toBe(404)
+  db.orders.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{}, {}])
+  expect((await track(request({ mobile, reference: 'unknown' }))).status).toBe(404)
+  expect((await track(request({ mobile, reference: 'duplicate' }))).status).toBe(404)
+  expect(db.orders.findFirst).toHaveBeenCalledTimes(1)
+})
+
+it('matches both identifiers when a reference is supplied and limits results to shipment information', async () => {
+  const mobile = '9000000000'
   db.orders.findMany.mockResolvedValue([{ tracking_id: 'AWB', clients: { companyName: 'Merchant' } }])
-  const response = await track(request({ mobile, reference: 'REF42' }))
+  const response = await track(request({ mobile, reference: ' REF42 ' }))
   const query = db.orders.findMany.mock.calls[0][0]
   expect(query.where.AND).toEqual([
     { OR: [{ mobile }, { reseller_mobile: mobile }] }, { OR: [{ reference_number: 'REF42' }, { tracking_id: 'REF42' }] }
