@@ -1,4 +1,5 @@
 import { retiredWhatsAppConfig, isRetiredWhatsAppConfig } from '@/lib/retired-whatsapp-config';
+import { configured as whatsAppConfigured } from '@/lib/whatsapp/meta';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -137,6 +138,7 @@ export async function GET(
     let responseData;
     try {
       responseData = {
+        whatsAppConfigured: whatsAppConfigured(),
         client: {
           id: client.id,
           name: client.name,

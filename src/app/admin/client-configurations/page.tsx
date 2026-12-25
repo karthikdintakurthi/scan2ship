@@ -83,6 +83,7 @@ export default function ClientConfigurationsPage() {
   const { currentUser } = useAuth();
   const router = useRouter();
   const [clients, setClients] = useState<Client[]>([]);
+  const [whatsAppConfigured, setWhatsAppConfigured] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -106,6 +107,7 @@ export default function ClientConfigurationsPage() {
         if (response.ok) {
           const data = await response.json();
           setClients(data.clients);
+          setWhatsAppConfigured(data.whatsAppConfigured === true);
         } else {
           setError('Failed to fetch client configurations');
         }
@@ -270,7 +272,7 @@ export default function ClientConfigurationsPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && currentUser?.role === 'master_admin' && (
+                  {whatsAppConfigured && currentUser.role === 'master_admin' && (
                     <Link
                       href={`/admin/settings/clients/${encodeURIComponent(client.id)}#whatsapp`}
                       className="text-emerald-700 hover:text-emerald-900 text-sm font-medium"

@@ -54,6 +54,7 @@ interface ClientConfig {
 }
 
 interface ClientConfigData {
+  whatsAppConfigured: boolean;
   client: Client;
   pickupLocations: PickupLocation[];
   courierServices: CourierService[];
@@ -560,6 +561,9 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
     );
   }
 
+  const showWhatsAppSettings =
+    config.whatsAppConfigured === true && currentUser.role === 'master_admin' && config.client.id === clientId;
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <div className="mb-8">
@@ -569,7 +573,7 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
             <p className="text-gray-600 mt-2">{config.client.companyName} - Configuration Management</p>
           </div>
           <div className="flex flex-wrap gap-3">
-            {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && currentUser.role === 'master_admin' && (
+            {showWhatsAppSettings && (
               <a href="#whatsapp" className="text-emerald-700 font-medium py-2">WhatsApp settings</a>
             )}
             <Link
@@ -705,7 +709,7 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
 
         </div>
 
-        {process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && currentUser.role === 'master_admin' && config.client.id === clientId && (
+        {showWhatsAppSettings && (
           <WhatsAppSettings key={clientId} clientId={clientId} companyName={config.client.companyName} />
         )}
 

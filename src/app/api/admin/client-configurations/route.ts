@@ -1,4 +1,5 @@
 import { retiredWhatsAppConfig } from '@/lib/retired-whatsapp-config';
+import { configured as whatsAppConfigured } from '@/lib/whatsapp/meta';
 import { NextRequest, NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
@@ -76,6 +77,7 @@ export async function GET(request: NextRequest) {
     console.log(`✅ [API_ADMIN_CLIENT_CONFIGS_GET] Found ${clients.length} clients with configurations`);
 
     return NextResponse.json({
+      whatsAppConfigured: whatsAppConfigured(),
       clients: clients.map((client: any) => ({
         id: client.id,
         name: client.name,
