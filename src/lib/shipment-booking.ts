@@ -102,6 +102,10 @@ async function finish(tx: Prisma.TransactionClient, booking: shipment_bookings, 
   return { order, replay: false }
 }
 
+export function shipmentRequestKey(clientId:string, userId:string, submission:string) {
+  return digest([clientId, userId, submission])
+}
+
 export async function submitOrder(user: AuthenticatedUser, input: Input, submission: string | null,
   cost: number, options: { skipTracking: boolean; customReference?: string; production?: boolean }) {
   if (!submission || !/^[a-zA-Z0-9._:-]{1,128}$/.test(submission)) {
@@ -110,7 +114,7 @@ export async function submitOrder(user: AuthenticatedUser, input: Input, submiss
   const { clientId } = user
   if (input.clientId !== clientId || input.created_by !== user.id) throw new BookingError('Invalid order owner.', 403)
   const courier = input.courier_service.trim().toLowerCase()
-  const requestKey = digest([clientId, user.id, submission])
+  const requestKey = shipmentRequestKey(clientId, user.id, submission)
   const fingerprint = digest({ ...input, created_at: undefined, updated_at: undefined,
     reference_number: options.customReference, skipTracking: options.skipTracking, production: options.production })
   const where = { requestKey, clientId }

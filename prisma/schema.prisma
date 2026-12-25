@@ -676,3 +676,79 @@ model shipment_bookings {
 
   @@index([clientId, status, createdAt])
 }
+
+// Keep the existing orders schema and manual path independent of this module.
+model whatsapp_settings {
+  clientId  String             @id
+  enabled   Boolean            @default(false)
+  automatic Boolean            @default(false)
+  allowCod  Boolean            @default(false)
+  pickup    String?
+  courier   String?
+  updatedAt DateTime           @updatedAt
+  senders   whatsapp_senders[]
+}
+
+model whatsapp_senders {
+  id            String                    @id @default(uuid())
+  clientId      String
+  userId        String
+  phone         String
+  identity      String?                   @unique
+  verifiedPhone String?                   @unique
+  challenge     String?                   @unique
+  expires       DateTime?
+  verifiedAt    DateTime?
+  active        Boolean                   @default(true)
+  automatic     Boolean                   @default(false)
+  pickup        String?
+  courier       String?
+  lastInbound   DateTime?
+  settings      whatsapp_settings         @relation(fields: [clientId], references: [clientId])
+  requests      whatsapp_order_requests[]
+  messages      whatsapp_messages[]
+
+  @@index([clientId, userId])
+}
+
+model whatsapp_order_requests {
+  id        String              @id
+  senderId  String
+  clientId  String
+  status    String
+  details   String              @db.Text
+  missing   String[]
+  version   Int                 @default(1)
+  orderId   Int?                @unique
+  charged   Boolean             @default(false)
+  expires   DateTime
+  updatedAt DateTime            @updatedAt
+  createdAt DateTime            @default(now())
+  sender    whatsapp_senders    @relation(fields: [senderId], references: [id])
+  messages  whatsapp_messages[]
+
+  @@index([senderId, status])
+  @@index([clientId, updatedAt])
+}
+
+model whatsapp_messages {
+  id          Int                      @id @default(autoincrement())
+  key         String                   @unique
+  senderId    String
+  requestId   String?
+  direction   String
+  payload     String                   @db.Text
+  metaId      String?                  @unique
+  contextId   String?
+  state       String                   @default("queued")
+  attempts    Int                      @default(0)
+  availableAt DateTime                 @default(now())
+  lease       String?
+  createdAt   DateTime                 @default(now())
+  sender      whatsapp_senders         @relation(fields: [senderId], references: [id])
+  request     whatsapp_order_requests? @relation(fields: [requestId], references: [id])
+
+  @@index([state, availableAt])
+  @@index([senderId, id])
+  @@index([requestId])
+}

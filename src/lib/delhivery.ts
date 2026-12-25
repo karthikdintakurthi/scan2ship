@@ -299,7 +299,7 @@ export class DelhiveryService {
     }
   }
 
-  async validatePincode(pincode: string, pickupLocation?: string, clientId?: string): Promise<{
+  async validatePincode(pincode: string, pickupLocation?: string, clientId?: string, payment?: 'cod'|'pre_paid'): Promise<{
     success: boolean;
     serviceable: boolean;
     city?: string;
@@ -331,7 +331,7 @@ export class DelhiveryService {
         }
       };
 
-      const response = await fetch(url, options);
+      const response = await fetch(url, payment ? {...options, signal:AbortSignal.timeout(10000)} : options);
 
       if (response.ok) {
         const data = await response.json();
@@ -340,6 +340,9 @@ export class DelhiveryService {
         if (data && data.delivery_codes && Array.isArray(data.delivery_codes) && data.delivery_codes.length > 0) {
           const deliveryCode = data.delivery_codes[0];
           const postalCode = deliveryCode.postal_code;
+          if (payment && (postalCode?.[payment] === 'N' || (postalCode?.pin && String(postalCode.pin) !== pincode))) {
+            return {success:true,serviceable:false}
+          }
           
           return {
             success: true,

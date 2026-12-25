@@ -1,0 +1,18 @@
+export const labels: Record<string, string> = {
+  name: 'Recipient name',
+  mobile: 'Mobile (10 digits)',
+  address: 'Street and house number',
+  city: 'City',
+  state: 'State',
+  pincode: 'PIN code (6 digits)',
+  pickup: 'Pickup',
+  courier: 'Courier',
+  payment: 'Payment (prepaid or COD)',
+  cod_amount: 'COD amount in ₹',
+  weight: 'Weight in grams',
+  package_value: 'Package value in ₹',
+  total_items: 'Item count',
+  product_description: 'Product description',
+  reseller_name: 'Reseller name',
+  reseller_mobile: 'Reseller mobile',
+}

@@ -99,6 +99,10 @@ export default function Navigation() {
     ];
   }
 
+  if (process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && ['client_admin','user','child_user'].includes(currentUser?.role || '')) {
+    navigation.push({name:'WhatsApp',href:'/whatsapp',current:pathname==='/whatsapp'})
+  }
+
   const handleLogout = () => {
     logout();
   };

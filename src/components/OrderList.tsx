@@ -12,6 +12,7 @@ import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 
 
 interface Order {
+  source?: string
   id: number
   clientId: string
   name: string
@@ -127,6 +128,7 @@ export default function OrderList() {
   const [isEditMode, setIsEditMode] = useState(false)
   const [editFormData, setEditFormData] = useState<Partial<Order>>({})
   const [searchTerm, setSearchTerm] = useState('')
+  const source = useRef('')
   const [selectedPickupLocation, setSelectedPickupLocation] = useState('')
   const [selectedCourierService, setSelectedCourierService] = useState('')
   const [selectedSubGroup, setSelectedSubGroup] = useState('')
@@ -388,6 +390,7 @@ export default function OrderList() {
       setSelectedSubGroup('')
     }
     setCurrentPage(1)
+    source.current=''
     fetchOrders(1, '', '', '', '', '', '', currentUser?.role === 'child_user' ? selectedSubGroup : '')
   }
 
@@ -430,6 +433,7 @@ export default function OrderList() {
       setTableLoading(true)
       setError(null) // Clear any previous errors
       const params = new URLSearchParams({
+        ...(source.current ? {source:source.current} : {}),
         page: page.toString(),
         limit: pageSize.toString()
       })
@@ -532,6 +536,7 @@ export default function OrderList() {
       }
       setError(null) // Clear any previous errors
       const params = new URLSearchParams({
+        ...(source.current ? {source:source.current} : {}),
         page: page.toString(),
         limit: ordersPerPage.toString()
       })
@@ -1094,7 +1099,7 @@ export default function OrderList() {
         exportMessage = 'Fetching all orders matching current filters...'
         
         // Build query parameters for fetching all filtered orders
-        const params = new URLSearchParams()
+        const params = new URLSearchParams(source.current ? {source:source.current}: {})
         if (searchTerm) params.append('search', searchTerm)
         if (fromDate) params.append('fromDate', fromDate)
         if (toDate) params.append('toDate', toDate)
@@ -1409,7 +1414,7 @@ export default function OrderList() {
             </td>
             <td className="px-6 py-4">
               <div className="text-sm">
-                <div className="font-medium text-gray-900">{order.name}</div>
+                <div className="font-medium text-gray-900">{order.name} {order.source==='whatsapp'&&<span className="text-xs text-emerald-700">WhatsApp</span>}</div>
                 <div className="text-gray-500">{order.mobile}</div>
                 <div className="text-gray-500">{order.city}, {order.state}</div>
                 <div className="text-gray-500">{formatCurrency(order.package_value)} • {order.weight} g</div>
@@ -1667,6 +1672,14 @@ export default function OrderList() {
               </select>
             </div>
 
+            {process.env.NEXT_PUBLIC_WA_ENABLED==='true' && <label className="block text-sm font-medium text-gray-700">Order source
+              <select className="mt-2 w-full px-3 py-2.5 rounded-md border border-gray-300" value={source.current} onChange={e=>{
+                source.current=e.target.value
+                fetchOrders(1,searchTerm,fromDate,toDate,selectedPickupLocation,selectedCourierService,selectedTrackingStatus,selectedSubGroup)
+              }}>
+                <option value="">All orders</option><option value="whatsapp">WhatsApp</option>
+              </select>
+            </label>}
             {/* Courier Service Filter */}
             <div className="lg:col-span-1">
               <label htmlFor="courierService" className="block text-sm font-medium text-gray-700 mb-2">

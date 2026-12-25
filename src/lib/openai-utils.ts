@@ -224,7 +224,8 @@ export async function callOpenAIWithRetry(
   apiKey: string,
   requestBody: any,
   maxRetries: number = 3,
-  baseDelay: number = 1000
+  baseDelay: number = 1000,
+  signal?: AbortSignal
 ): Promise<OpenAIResponse> {
   let lastError: Error | null = null;
   
@@ -238,6 +239,7 @@ export async function callOpenAIWithRetry(
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
+        ...(signal ? {signal} : {}),
         body: JSON.stringify(requestBody)
       });
       

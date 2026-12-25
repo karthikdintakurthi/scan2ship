@@ -11,7 +11,7 @@ export interface OrderAnalyticsData {
   orderId: number;
   clientId: string;
   userId?: string;
-  creationPattern: 'manual' | 'text_ai' | 'image_ai';
+  creationPattern: 'manual' | 'text_ai' | 'image_ai' | 'whatsapp_text';
 }
 
 export class AnalyticsService {

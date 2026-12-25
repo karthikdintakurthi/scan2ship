@@ -126,3 +126,6 @@ playwright-report/index.html
 /test-results
 /tests
 .vercel
+
+!/scripts/whatsapp-worker.ts
+!/scripts/whatsapp-test.ts
