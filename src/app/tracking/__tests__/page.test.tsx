@@ -15,12 +15,10 @@ const merchant = {
   orders: [order, { ...order, tracking_id: null, tracking_status: null }],
 }
 function reply(groups: unknown[]) {
-  jest
-    .mocked(fetch)
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ success: true, data: { ordersByClient: groups } }),
-    } as Response)
+  jest.mocked(fetch).mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ success: true, data: { ordersByClient: groups } }),
+  } as Response)
 }
 async function lookUp() {
   const user = userEvent.setup()
@@ -77,4 +75,22 @@ it('shows an empty result and rejects malformed input', async () => {
   expect(trackingMobile('90000000001')).toBe('')
   expect(courierLink('manual', '123')).toBeNull()
   expect(courierLink('india_post', '123')).toContain('indiapost.gov.in')
+})
+
+it('lets customers browse older shipments without entering their number again', async () => {
+  jest
+    .mocked(fetch)
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { ordersByClient: [merchant], more: true } }),
+    } as Response)
+  reply([{ ...merchant, clientName: 'Older shop' }])
+  const user = await lookUp()
+  await user.click(await screen.findByText(/Older shipments/))
+  expect(await screen.findByText('Older shop')).toBeInTheDocument()
+  expect(screen.getByText(/Newer shipments/)).toBeEnabled()
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/tracking',
+    expect.objectContaining({ body: JSON.stringify({ mobile: '9000000000', view: 'orders', page: 2 }) }),
+  )
 })

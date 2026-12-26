@@ -28,6 +28,9 @@ export async function POST(request: NextRequest) {
     // The tracking page asks for groups explicitly. Keep other callers' summary
     // and exact-identifier responses unchanged. Never spread order rows into public responses.
     if (!identifier && body.view === 'orders') {
+      const page = body.page ?? 1
+      if (!Number.isSafeInteger(page) || page < 1 || page > 21474836)
+        return NextResponse.json({ error: 'Invalid page.' }, { status: 400, headers })
       const variants = [
         mobile,
         '0' + mobile,
@@ -48,6 +51,7 @@ export async function POST(request: NextRequest) {
           delhivery_waybill_number: true,
           clients: { select: { companyName: true, name: true } },
         },
+        skip: (page - 1) * 100,
         take: 101,
       })
       if (!rows.length)

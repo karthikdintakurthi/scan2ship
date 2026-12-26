@@ -10,17 +10,17 @@ export default function TrackingPage() {
   const [groups, setGroups] = useState<TrackingGroup[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [more, setMore] = useState(false)
+  const [page, setPage] = useState(1)
   const merchant = selected === null ? null : groups[selected]
   const clear = () => {
     setGroups([])
+    setPage(1)
     setSelected(null)
     setMore(false)
     setError('')
   }
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault()
-
+  const search = async (target = 1) => {
     const number = trackingMobile(mobile)
     if (!number) {
       clear()
@@ -29,7 +29,8 @@ export default function TrackingPage() {
     }
 
     setLoading(true)
-    clear()
+    if (target === 1 && page === 1) clear()
+    else setError('')
 
     try {
       const response = await fetch('/api/tracking', {
@@ -38,7 +39,7 @@ export default function TrackingPage() {
           'Content-Type': 'application/json',
         },
         cache: 'no-store',
-        body: JSON.stringify({ mobile: number, view: 'orders' }),
+        body: JSON.stringify({ mobile: number, view: 'orders', page: target === 1 ? undefined : target }),
       })
 
       const data = await response.json().catch(() => null)
@@ -50,6 +51,7 @@ export default function TrackingPage() {
       const matches = data?.data?.ordersByClient
       if (!Array.isArray(matches) || !matches.length)
         throw new Error('No orders found for this mobile number.')
+      setPage(target)
       setGroups(matches)
       setSelected(matches.length === 1 ? 0 : null)
       setMore(Boolean(data.data.more))
@@ -91,7 +93,13 @@ export default function TrackingPage() {
 
         {/* Search Form */}
         <div className="bg-white rounded-lg shadow-md p-6 mb-8">
-          <form onSubmit={handleSearch} className="flex flex-col sm:flex-row sm:items-end gap-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void search()
+            }}
+            className="flex flex-col sm:flex-row sm:items-end gap-4"
+          >
             <div className="flex-1">
               <label htmlFor="mobile" className="block text-sm font-medium text-gray-700 mb-2">
                 Mobile Number
@@ -145,7 +153,27 @@ export default function TrackingPage() {
         </div>
 
         <div aria-live="polite" className="space-y-4 text-gray-900">
-          {more && <p className="text-sm text-gray-600">Showing the 100 most recent shipments.</p>}
+          {(page > 1 || more) && (
+            <nav aria-label="Shipment pages" className="flex justify-between items-center text-sm">
+              <button
+                type="button"
+                disabled={loading || page === 1}
+                onClick={() => void search(page - 1)}
+                className="text-blue-700 disabled:text-gray-400"
+              >
+                ← Newer shipments
+              </button>
+              <span>Page {page}</span>
+              <button
+                type="button"
+                disabled={loading || !more}
+                onClick={() => void search(page + 1)}
+                className="text-blue-700 disabled:text-gray-400"
+              >
+                Older shipments →
+              </button>
+            </nav>
+          )}
           {groups.length > 0 && !merchant && (
             <section className="rounded-xl bg-white shadow-sm border border-gray-200">
               <h2 className="px-5 py-4 text-lg font-semibold">Choose a merchant</h2>
