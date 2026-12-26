@@ -1,0 +1,43 @@
+# WhatsApp verification for public tracking
+
+With `TRACKING_OTP_ENABLED` unset or set to `false`, the tracking page and API keep their existing mobile lookup. The OTP endpoint returns 404 and sends nothing.
+
+Setting the server flag to `true` requires verification for **all customers and resellers** using public tracking. This includes direct API requests for summaries, references and paginated orders. The WhatsApp order pilot and [shipment alerts](FAST2SMS_TRACKING.md) keep their own settings.
+
+## Before enabling
+
+1. Apply migration `20261226180000_tracking_whatsapp_otp` and regenerate Prisma Client. It adds a table for challenges and verification sessions. Leave the feature off while preparing the environment.
+2. Confirm the intended Fast2SMS sender can deliver the approved English `otp` authentication template with a Copy code button. Check sender eligibility, display name status and balance. In Fast2SMS, find the numeric `message_id` in the template's sample code. The [template API](https://www.fast2sms.com/help/whatsapp-api-send-template/) receives the six-digit code as the single variable.
+3. Check the encrypted Fast2SMS key under **Master admin → System Settings → WhatsApp tracking alerts**. OTP uses this shared key and the existing `ENCRYPTION_KEY`. Leave the alert switch as it is. Changing the key affects both features.
+4. Set the server-only values below. Make sure the tracking site's origin is allowed by the app's security middleware. Use HTTPS in production.
+
+| Variable | Value |
+| --- | --- |
+| `TRACKING_OTP_MESSAGE_ID` | Fast2SMS Message ID for `otp`. The Meta template ID and shipment template `57381` are invalid here. |
+| `TRACKING_OTP_SECRET` | Dedicated random secret, generated once per environment with `openssl rand -hex 32`. Rotating it invalidates outstanding codes and sessions. |
+| `TRACKING_OTP_ENABLED` | Defaults to `false`. Set to `true` and redeploy only when ready for live messages. |
+
+Test delivery in a restricted environment with an authorized recipient before enabling public access. Confirm the code arrives, verification opens the right merchant list or orders and a different number requires verification again. Provider acceptance alone does not confirm delivery.
+
+**Rollback** by setting `TRACKING_OTP_ENABLED=false` and redeploying. This restores public mobile-only lookup. The new table can remain in place. While enabled, delivery or configuration failures keep orders hidden.
+
+## Behaviour and costs
+
+- A visitor explicitly requests a WhatsApp code. Requests can incur charges even for numbers without orders. No order search runs before verification. There is no automatic retry or SMS fallback.
+- Codes expire after five minutes and allow five attempts. Successful verification consumes the code. An accepted resend replaces the previous code.
+- Send limits are one request per minute and four per hour per number, twelve per ten minutes per IP and one hundred per hour across the deployment's database. Failed provider calls also use capacity.
+- Verification grants access for ten minutes to one number via an HTTP-only cookie. Pagination reuses this access. Changing the number after verification revokes access. Reloading the page starts the form again.
+- The app stores keyed hashes for numbers, codes and session tokens in the OTP table. Subsequent sends clean up expired rows. No worker is required.
+
+## Local checks
+
+Use a fresh disposable local PostgreSQL database. The integration test creates its own fixtures and simulates Fast2SMS. It needs no live credentials.
+
+```sh
+createdb scan2ship_booking_otptest
+export TRACKING_OTP_TEST_DATABASE_URL=postgresql://localhost/scan2ship_booking_otptest
+DATABASE_URL="$TRACKING_OTP_TEST_DATABASE_URL" ./node_modules/.bin/prisma generate
+DATABASE_URL="$TRACKING_OTP_TEST_DATABASE_URL" ./node_modules/.bin/prisma db push --skip-generate
+npm run test:tracking-otp
+./node_modules/.bin/jest --runInBand tracking-otp
+```

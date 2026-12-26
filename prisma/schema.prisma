@@ -798,3 +798,16 @@ model fast2sms_notifications {
   @@index([state, dueAt])
   @@index([createdAt])
 }
+
+// One outstanding challenge and a short-lived browser grant per normalized mobile.
+model tracking_otp {
+  mobileHash     String    @id
+  challenge      String
+  codeHash       String?
+  attempts       Int       @default(0)
+  expiresAt      DateTime
+  sessionHash    String?
+  sessionExpires DateTime?
+
+  @@index([expiresAt])
+}

@@ -131,3 +131,4 @@ playwright-report/index.html
 !/scripts/whatsapp-test.ts
 !/scripts/fast2sms-test.ts
 !/scripts/waybill-print-test.ts
+!/scripts/tracking-otp-test.ts

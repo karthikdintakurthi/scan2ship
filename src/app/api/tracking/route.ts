@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { trackingMobile, type TrackingGroup } from '@/lib/tracking-mobile'
+import { trackingOtpEnabled } from '@/lib/tracking-otp-config'
+import { verifiedTrackingMobile } from '@/lib/tracking-otp'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 
@@ -11,6 +13,13 @@ export async function POST(request: NextRequest) {
     const mobile = trackingMobile(body?.mobile)
     if (!mobile) {
       return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 400 })
+    }
+    // Gate all response shapes, including legacy summary and exact-reference lookups.
+    if (trackingOtpEnabled() && !(await verifiedTrackingMobile(request, mobile))) {
+      return NextResponse.json(
+        { error: 'Verify your mobile number with WhatsApp to see your shipments.', code: 'OTP_REQUIRED' },
+        { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
+      )
     }
     const reference = body.reference ?? ''
     if (typeof reference !== 'string' || reference.trim().length > 128) {

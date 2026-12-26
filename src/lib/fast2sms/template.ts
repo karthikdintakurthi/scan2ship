@@ -43,9 +43,9 @@ export type Result = {
   requestId?: string
 }
 
-export async function sendTracking(
+export async function sendTemplate(
   authorization: string,
-  message: NonNullable<ReturnType<typeof trackingMessage>>,
+  message: { message_id: string; numbers: string; variables_values: string },
 ): Promise<Result> {
   try {
     const response = await fetch('https://www.fast2sms.com/dev/whatsapp', {
@@ -87,3 +87,5 @@ export async function sendTracking(
     return { state: 'unknown', reason: 'network' }
   }
 }
+
+export { sendTemplate as sendTracking }

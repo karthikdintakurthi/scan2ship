@@ -55,6 +55,7 @@
     "fix:sequences": "node scripts/fix-sequences-after-migration.js",
     "whatsapp:worker": "tsx scripts/whatsapp-worker.ts",
     "test:whatsapp": "tsx scripts/whatsapp-test.ts",
+    "test:tracking-otp": "tsx scripts/tracking-otp-test.ts",
     "test:fast2sms": "tsx scripts/fast2sms-test.ts"
   },
   "dependencies": {
