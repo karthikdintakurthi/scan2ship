@@ -237,6 +237,7 @@ async function run() {
     assert.equal(page.alerts.length, 25)
     assert.equal(page.next, 1001)
     assert.deepEqual(Object.keys(page.alerts[0]).sort(), [
+      'clientId',
       'createdAt',
       'orderId',
       'reason',
@@ -247,6 +248,64 @@ async function run() {
     const older = await (await admin(undefined, master, history + '&after=' + page.next)).json()
     assert.equal(older.alerts[0].orderId, 1000)
     assert.equal(older.next, null)
+    assert.deepEqual(page.clients, [
+      { id: clientId, companyName: 'First Shop' },
+      { id: other, companyName: 'Second Shop' },
+    ])
+    assert.equal(older.clients, undefined)
+    const search = async (query: string) => {
+      const result = await admin(undefined, master, history + '&' + query)
+      assert.equal(result.status, 200)
+      return result.json()
+    }
+    for (const invalid of [
+      'orderId=abc',
+      'orderId=2147483648',
+      'orderId=0',
+      'status=invalid',
+      'from=2026-02-29',
+      'to=invalid',
+      'from=2026-12-26&to=2026-12-25',
+    ]) {
+      assert.equal((await admin(undefined, master, history + '&' + invalid)).status, 400)
+    }
+    const filters = 'clientId=' + clientId + '&status=accepted'
+    const filtered = await search(filters)
+    assert.equal(filtered.alerts.length, 25)
+    assert.equal(filtered.next, 1001)
+    assert.equal(filtered.alerts[0].orderId, 1025)
+    const more = await search(filters + '&after=' + filtered.next)
+    assert.equal(more.alerts[0].orderId, 1000)
+    assert(
+      more.alerts.every(
+        (r: { clientId: string; state: string }) => r.clientId === clientId && r.state === 'accepted',
+      ),
+    )
+    const atMidnight = '2024-05-05T18:30:00.000Z'
+    await jobs.createMany({
+      data: [
+        '2024-05-05T18:29:59.999Z',
+        atMidnight,
+        '2024-05-06T18:29:59.999Z',
+        '2024-05-06T18:30:00.000Z',
+      ].map((time, i) => ({
+        orderId: 3000 + i,
+        clientId: other,
+        state: 'skipped',
+        generation: 'local',
+        createdAt: new Date(time),
+      })),
+    })
+    const day = 'from=2024-05-06&to=2024-05-06'
+    const ids = async (query: string) =>
+      (await search(query)).alerts.map((r: { orderId: number }) => r.orderId)
+    assert.deepEqual(await ids(day), [3002, 3001])
+    assert.deepEqual(await ids('to=2024-05-05'), [3000])
+    assert.deepEqual(await ids('from=2024-05-07&orderId=3003'), [3003])
+    assert.deepEqual(await ids(day + '&orderId=%233001&clientId=' + other + '&status=skipped'), [3001])
+    assert.deepEqual(await ids(day + '&orderId=3001&clientId=' + clientId), [])
+    assert.deepEqual(await ids(day + '&status=accepted'), [])
+    console.log('PASS exact order ID, client, state, IST bounds, validation and filtered pagination')
     console.log('PASS bounded master-only alert history with new arrivals and tied timestamps')
     console.log('PASS no duplicate on timeout, rejection, throttling recovery and key removal')
   } finally {

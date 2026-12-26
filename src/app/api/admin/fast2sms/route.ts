@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { authorizeUser, PermissionLevel, UserRole } from '@/lib/auth-middleware'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 import { prisma } from '@/lib/prisma'
+import { parseAlertFilters, validOrderId } from '@/lib/fast2sms/history'
 import { openKey, sealKey } from '@/lib/fast2sms/credentials'
 
 const json = (body: object, status = 200) =>
@@ -19,17 +20,31 @@ async function summary() {
 
 async function alerts(req: NextRequest) {
   const after = req.nextUrl.searchParams.get('after')
-  if (after !== null && (!/^[1-9]\d{0,9}$/.test(after) || Number(after) > 2147483647)) {
+  if (after !== null && !validOrderId(after)) {
     return json({ error: 'Invalid alert cursor.' }, 400)
   }
+  const filters = parseAlertFilters(req.nextUrl.searchParams)
+  if (filters.error) return json({ error: filters.error }, 400)
   const size = 25
   const rows = await prisma.fast2sms_notifications.findMany({
+    where: filters.where,
     orderBy: [{ createdAt: 'desc' }, { orderId: 'desc' }],
     ...(after ? { cursor: { orderId: Number(after) }, skip: 1 } : {}),
     take: size + 1,
-    select: { orderId: true, createdAt: true, state: true, reason: true, requestId: true },
+    select: { orderId: true, clientId: true, createdAt: true, state: true, reason: true, requestId: true },
   })
-  return json({ alerts: rows.slice(0, size), next: rows.length > size ? rows[size - 1].orderId : null })
+  // The picker must cover clients beyond the first page. Omit credentials and contact details.
+  const clients = after
+    ? undefined
+    : await prisma.clients.findMany({
+        select: { id: true, companyName: true },
+        orderBy: [{ companyName: 'asc' }, { id: 'asc' }],
+      })
+  return json({
+    clients,
+    alerts: rows.slice(0, size),
+    next: rows.length > size ? rows[size - 1].orderId : null,
+  })
 }
 
 async function handle(req: NextRequest) {
