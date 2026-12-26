@@ -754,3 +754,29 @@ model whatsapp_messages {
   @@index([senderId, id])
   @@index([requestId])
 }
+
+// Application-wide customer notifications, independent of WhatsApp order intake.
+model fast2sms_settings {
+  id         Int      @id @default(1)
+  credential String?  @db.Text
+  enabled    Boolean  @default(false)
+  generation String
+  updatedAt  DateTime @updatedAt
+}
+
+// The SQL migration installs an orders trigger. No phone numbers or message bodies here.
+model fast2sms_notifications {
+  orderId    Int       @id
+  clientId   String
+  generation String
+  state      String    @default("queued")
+  attempts   Int       @default(0)
+  requestId  String?
+  reason     String?
+  dueAt      DateTime  @default(now())
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @default(now()) @updatedAt
+
+  @@index([state, dueAt])
+  @@index([createdAt])
+}

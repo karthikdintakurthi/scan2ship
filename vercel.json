@@ -3,10 +3,14 @@
   "installCommand": "npm install",
   "framework": "nextjs",
   "crons": [
+    { "path": "/api/cron/fast2sms", "schedule": "* * * * *" },
     { "path": "/api/whatsapp/recover", "schedule": "* * * * *" },
     { "path": "/api/whatsapp/maintenance", "schedule": "0 * * * *" }
   ],
   "functions": {
+    "src/app/api/cron/fast2sms/route.ts": {
+      "maxDuration": 60
+    },
     "src/app/api/whatsapp/queue/route.ts": {
       "maxDuration": 120,
       "experimentalTriggers": [

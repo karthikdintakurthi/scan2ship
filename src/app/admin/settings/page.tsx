@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { authenticatedGet, authenticatedPost } from '@/lib/api-client';
+import Fast2SmsSettings from '@/components/Fast2SmsSettings';
 
 interface Client {
   id: string;
@@ -288,6 +289,7 @@ export default function SystemSettingsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {/* System Configuration */}
           <div className="space-y-6">
+            {currentUser.role === 'master_admin' && <Fast2SmsSettings />}
             <div className="bg-white rounded-lg shadow-lg p-6">
               <h2 className="text-xl font-semibold text-gray-900 mb-4">System Configuration</h2>
               

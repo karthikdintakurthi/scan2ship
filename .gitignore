@@ -129,3 +129,4 @@ playwright-report/index.html
 
 !/scripts/whatsapp-worker.ts
 !/scripts/whatsapp-test.ts
+!/scripts/fast2sms-test.ts
