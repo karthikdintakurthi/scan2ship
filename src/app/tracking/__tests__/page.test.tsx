@@ -1,27 +1,80 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import TrackingPage from '../page'
+import { courierLink, trackingMobile } from '@/lib/tracking-mobile'
 
-it('submits only a mobile number and shows only the latest order summary', async () => {
+const order = {
+  courier_service: 'Delhivery',
+  tracking_status: 'Delivered',
+  tracking_id: 'TEST100',
+  created_at: '2026-12-01',
+  search_type: 'customer',
+}
+const merchant = {
+  clientName: 'Test Shop',
+  orders: [order, { ...order, tracking_id: null, tracking_status: null }],
+}
+function reply(groups: unknown[]) {
+  jest
+    .mocked(fetch)
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ success: true, data: { ordersByClient: groups } }),
+    } as Response)
+}
+async function lookUp() {
   const user = userEvent.setup()
-  const summary = { courier_service: 'Delhivery', tracking_status: 'Delivered', created_at: '2026-12-01' }
-  const reply = (data: typeof summary) => ({ ok: true, json: async () => ({ success: true, data }) }) as Response
-  jest.mocked(fetch).mockResolvedValueOnce(reply(summary))
-
   render(<TrackingPage />)
-  const mobile = screen.getByLabelText('Mobile Number')
-  const submit = screen.getByRole('button', { name: /Track Orders/ })
-  expect(mobile).toBeRequired()
   expect(screen.getAllByRole('textbox')).toHaveLength(1)
-  expect(screen.queryByText(/order reference|tracking number/i)).not.toBeInTheDocument()
-  await user.type(mobile, '9000000000')
-  await user.click(submit)
-  expect(await screen.findByText('Latest order')).toBeInTheDocument()
-  expect(screen.getByText('Delivered')).toBeInTheDocument()
-  expect(screen.queryByText('Tracking number')).not.toBeInTheDocument()
-  expect(screen.queryByRole('link')).not.toBeInTheDocument()
-  expect(fetch).toHaveBeenCalledWith('/api/tracking', expect.objectContaining({
-    method: 'POST',
-    body: JSON.stringify({ mobile: '9000000000' }),
-  }))
+  expect(screen.queryByText(/order reference|tracking number/i)).toBeNull()
+  await user.type(screen.getByLabelText('Mobile Number'), '+91 90000 00000')
+  await user.click(screen.getByRole('button', { name: /Track Orders/ }))
+  return user
+}
+it('shows all matching shipments for one merchant, with working links, and clears results when editing', async () => {
+  reply([merchant])
+  const user = await lookUp()
+  expect(await screen.findByText('Delivered')).toBeInTheDocument()
+  expect(screen.getByText('Tracking ID pending')).toBeInTheDocument()
+  expect(screen.getByRole('link')).toHaveAttribute(
+    'href',
+    'https://www.delhivery.com/track-v2/package/TEST100',
+  )
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/tracking',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ mobile: '9000000000', view: 'orders' }),
+    }),
+  )
+  await user.clear(screen.getByLabelText('Mobile Number'))
+  expect(screen.queryByText('TEST100')).toBeNull()
+})
+it('lets a reseller switch between matching merchants', async () => {
+  reply([
+    merchant,
+    {
+      clientName: 'Another shop',
+      orders: [{ ...order, tracking_id: 'B2', courier_service: 'dtdc_api', search_type: 'reseller' }],
+    },
+  ])
+  const user = await lookUp()
+  expect(await screen.findByText('Choose a merchant')).toBeInTheDocument()
+  expect(screen.queryByText('TEST100')).toBeNull()
+  await user.click(screen.getByText('Another shop'))
+  expect(screen.getByText(/Reseller/)).toBeInTheDocument()
+  expect(screen.getByRole('link')).toHaveAttribute('href', 'https://www.dtdc.com/track-your-shipment/')
+  await user.click(screen.getByText('Change merchant'))
+  await user.click(screen.getByText('Test Shop'))
+  expect(screen.getByText('TEST100')).toBeInTheDocument()
+  expect(screen.queryByText('B2')).toBeNull()
+})
+it('shows an empty result and rejects malformed input', async () => {
+  reply([])
+  await lookUp()
+  expect(await screen.findByRole('alert')).toHaveTextContent('No orders')
+  expect(trackingMobile('0 90000 00000')).toBe('9000000000')
+  expect(trackingMobile('90000000001')).toBe('')
+  expect(courierLink('manual', '123')).toBeNull()
+  expect(courierLink('india_post', '123')).toContain('indiapost.gov.in')
 })

@@ -141,3 +141,45 @@ it('loads authorized shipment events without putting pickup credentials in the U
   expect(fetch).toHaveBeenCalledWith('https://track.delhivery.com/api/v1/packages/json/?waybill=123',
     expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Token private-test-key' }) }))
 })
+
+it('groups public tracking by merchant without returning private order or contact fields', async () => {
+  const mobile = '9000000000'
+  const row = {
+    clientId: 'c',
+    clients: { name: 'name', companyName: 'Shop' },
+    mobile,
+    created_at: new Date(),
+    courier_service: 'Delhivery',
+    tracking_id: null,
+    delhivery_waybill_number: 'TEST',
+    tracking_status: 'delivered',
+    address: 'private street',
+    name: 'private person',
+    package_value: 1000,
+  }
+  db.orders.findMany.mockResolvedValue([
+    row,
+    { ...row, mobile: '9888888888' },
+    { ...row, clientId: 'd', clients: { companyName: 'Other' } },
+  ])
+  const result = await track(request({ mobile, view: 'orders' }))
+  const { data } = await result.json()
+  expect(data.ordersByClient).toHaveLength(2)
+  expect(data.ordersByClient[0].orders.map((o: { search_type: string }) => o.search_type)).toEqual([
+    'customer',
+    'reseller',
+  ])
+  expect(data.ordersByClient[0].orders[0].tracking_id).toBe('TEST')
+  expect(Object.keys(data.ordersByClient[0].orders[0]).sort()).toEqual([
+    'courier_service',
+    'created_at',
+    'search_type',
+    'tracking_id',
+    'tracking_status',
+  ])
+  expect(JSON.stringify(data)).not.toMatch(/private|9000000000|9888888888|clientId/)
+  expect(db.orders.findMany.mock.calls[0][0].where.OR).toEqual([
+    { mobile: { in: expect.arrayContaining([mobile]) } },
+    { reseller_mobile: { in: expect.arrayContaining([mobile]) } },
+  ])
+})

@@ -18,6 +18,6 @@ Follow the [encrypted backup and restore procedure](../prisma/migrate-protection
 
 ## Other release checks
 
-- Public tracking accepts a customer or reseller mobile number for the latest order’s date, status and courier. The tracking page shows only that summary. Existing API callers can still supply a full reference or tracking number with the mobile number to retrieve a specific shipment. Shipment edits must send the authenticated order ID and its saved waybill.
+- The public tracking page accepts a customer or reseller mobile number. It requests the latest 100 shipments grouped by merchant, including order dates, roles, couriers, statuses and tracking IDs. A phone number alone grants access to that information. The default API response without a view remains a single summary. Existing API callers can still supply a full reference or tracking number with the mobile number to retrieve a specific shipment. Shipment edits must send the authenticated order ID and its saved waybill.
 - Verify admin registration and user management with the intended roles. Review previously created privileged accounts and reconcile historic recharges against receipts. Rotate previously exposed carrier and catalog credentials and restrict access to retained logs.
 - Verify the reverse proxy sets trusted client IP headers and that production rate limiting is enabled. Check login, screenshot uploads and high-volume order processing for unexpected HTTP 429 responses.

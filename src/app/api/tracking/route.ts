@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { trackingMobile, type TrackingGroup } from '@/lib/tracking-mobile'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 
@@ -7,13 +8,16 @@ export async function POST(request: NextRequest) {
     const blocked = await applySecurityMiddleware(request, new NextResponse(), { rateLimit: 'api' })
     if (blocked) return blocked
     const body = await request.json().catch(() => null)
-    const mobile = typeof body?.mobile === 'string' ? body.mobile.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '') : ''
-    if (!/^[6-9]\d{9}$/.test(mobile)) {
+    const mobile = trackingMobile(body?.mobile)
+    if (!mobile) {
       return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 400 })
     }
     const reference = body.reference ?? ''
     if (typeof reference !== 'string' || reference.trim().length > 128) {
-      return NextResponse.json({ error: 'Enter a valid order reference or tracking number of up to 128 characters.' }, { status: 400 })
+      return NextResponse.json(
+        { error: 'Enter a valid order reference or tracking number of up to 128 characters.' },
+        { status: 400 },
+      )
     }
 
     const identifier = reference.trim()
@@ -21,12 +25,62 @@ export async function POST(request: NextRequest) {
     const summary = { courier_service: true, tracking_status: true, created_at: true } as const
     const headers = { 'Cache-Control': 'private, no-store' }
 
-    // A phone number alone should not expose order history, merchant names or waybills.
+    // The tracking page asks for groups explicitly. Keep other callers' summary
+    // and exact-identifier responses unchanged. Never spread order rows into public responses.
+    if (!identifier && body.view === 'orders') {
+      const variants = [
+        mobile,
+        '0' + mobile,
+        '91' + mobile,
+        '+91' + mobile,
+        '910' + mobile,
+        '+910' + mobile,
+        '+91 ' + mobile,
+      ]
+      const rows = await prisma.orders.findMany({
+        where: { OR: [{ mobile: { in: variants } }, { reseller_mobile: { in: variants } }] },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        select: {
+          ...summary,
+          clientId: true,
+          mobile: true,
+          tracking_id: true,
+          delhivery_waybill_number: true,
+          clients: { select: { companyName: true, name: true } },
+        },
+        take: 101,
+      })
+      if (!rows.length)
+        return NextResponse.json(
+          { error: 'No orders found. Check the mobile number.' },
+          { status: 404, headers },
+        )
+      const groups = new Map<string, TrackingGroup>()
+      for (const row of rows.slice(0, 100)) {
+        const group: TrackingGroup = groups.get(row.clientId) ?? {
+          clientName: row.clients.companyName || row.clients.name || 'Merchant',
+          orders: [],
+        }
+        group.orders.push({
+          courier_service: row.courier_service,
+          created_at: row.created_at.toISOString(),
+          tracking_status: row.tracking_status,
+          tracking_id: row.tracking_id?.trim() || row.delhivery_waybill_number?.trim() || null,
+          search_type: trackingMobile(row.mobile) === mobile ? 'customer' : 'reseller',
+        })
+        groups.set(row.clientId, group)
+      }
+      return NextResponse.json(
+        { success: true, data: { ordersByClient: [...groups.values()], more: rows.length > 100 } },
+        { headers },
+      )
+    }
+
     if (!identifier) {
       const latest = await prisma.orders.findFirst({
         where: phoneMatch,
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-        select: summary
+        select: summary,
       })
       if (!latest) {
         return NextResponse.json({ error: 'No order found. Check the mobile number.' }, { status: 404 })
@@ -35,21 +89,25 @@ export async function POST(request: NextRequest) {
     }
 
     const matches = await prisma.orders.findMany({
-      where: { AND: [
-        phoneMatch,
-        { OR: [{ reference_number: identifier }, { tracking_id: identifier }] }
-      ] },
+      where: { AND: [phoneMatch, { OR: [{ reference_number: identifier }, { tracking_id: identifier }] }] },
       select: {
-        ...summary, tracking_id: true,
-        clients: { select: { companyName: true } }
+        ...summary,
+        tracking_id: true,
+        clients: { select: { companyName: true } },
       },
-      take: 2
+      take: 2,
     })
     if (matches.length !== 1) {
-      return NextResponse.json({ error: 'No unique match. Check the mobile number and full reference or tracking number.' }, { status: 404 })
+      return NextResponse.json(
+        { error: 'No unique match. Check the mobile number and full reference or tracking number.' },
+        { status: 404 },
+      )
     }
     const { clients, ...order } = matches[0]
-    return NextResponse.json({ success: true, data: { ...order, clientName: clients.companyName } }, { headers })
+    return NextResponse.json(
+      { success: true, data: { ...order, clientName: clients.companyName } },
+      { headers },
+    )
   } catch {
     return NextResponse.json({ error: 'Unable to look up tracking right now.' }, { status: 500 })
   }
