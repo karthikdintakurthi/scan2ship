@@ -263,9 +263,28 @@ export async function send(destination: Destination, body: Envelope, quote?: str
   return postMessage(destination, message, 15000, quote)
 }
 
-async function postMessage(
+// Graph error text can echo access tokens, recipient IDs and message content.
+// Only log fixed descriptions and bounded numeric metadata, never the response.
+function rejectionReason(error: { message?: unknown; error_data?: { details?: unknown } } | null) {
+  const text = [error?.message, error?.error_data?.details].filter((v) => typeof v === 'string').join(' ')
+  if (/access token|session has expired/i.test(text)) return 'access token'
+  if (/unsupported post request|object .*does not exist/i.test(text)) return 'object inaccessible'
+  if (/permission|access denied|not authorized/i.test(text)) return 'permission'
+  if (/not registered/i.test(text)) return 'registration'
+  if (/payment|billing|credit line/i.test(text)) return 'billing'
+  if (/locked|restricted|disabled/i.test(text)) return 'account restriction'
+  if (/allowed list|allowlist/i.test(text)) return 'recipient allowlist'
+  if (/parameter|invalid value/i.test(text)) return 'parameter'
+  return 'unknown'
+}
+
+function errorNumber(value: unknown) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 9999999 ? value : null
+}
+
+async function postMessage<T extends { type: string }>(
   destination: Destination,
-  message: object,
+  message: T,
   timeout: number,
   quote?: string | null,
 ): Promise<string> {
@@ -285,13 +304,23 @@ async function postMessage(
       redirect: 'error',
     },
   )
-  // A deleted or invalid quote must not swallow the actual receipt. Only fall
-  // back on an explicit rejection, never on an ambiguous network timeout.
-  if (quote && res.status === 400) {
-    const code = (await res.json().catch(() => null))?.error?.code
-    if (code === 131009 || code === 100) return postMessage(destination, message, timeout)
+  if (!res.ok) {
+    const error = (await res.json().catch(() => null))?.error
+    const code = errorNumber(error?.code)
+    console.warn('WhatsApp Graph API rejected message', {
+      kind: message.type,
+      quoted: Boolean(quote),
+      status: res.status,
+      code,
+      subcode: errorNumber(error?.error_subcode),
+      reason: rejectionReason(error),
+      transient: typeof error?.is_transient === 'boolean' ? error.is_transient : null,
+    })
+    // Retry without a quote only on explicit rejection, never on a timeout.
+    if (quote && res.status === 400 && (code === 131009 || code === 100))
+      return postMessage(destination, message, timeout)
+    throw Error('WhatsApp delivery failed')
   }
-  if (!res.ok) throw Error('WhatsApp delivery failed')
   const id = (await res.json()).messages?.[0]?.id
   if (!id) throw Error('Missing WhatsApp receipt')
   return String(id)
