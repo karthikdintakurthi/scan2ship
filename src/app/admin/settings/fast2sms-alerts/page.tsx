@@ -1,0 +1,161 @@
+'use client'
+
+import Link from 'next/link'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { useAuth } from '@/contexts/AuthContext'
+import { authenticatedGet } from '@/lib/api-client'
+
+type Alert = {
+  orderId: number
+  createdAt: string
+  state: string
+  requestId: string | null
+  reason: string | null
+}
+type HistoryPage = { alerts: Alert[]; next: number | null }
+
+const button =
+  'inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50'
+const colors: Record<string, string> = {
+  accepted: 'bg-emerald-50 text-emerald-800',
+  rejected: 'bg-red-50 text-red-800',
+  unknown: 'bg-amber-50 text-amber-800',
+  queued: 'bg-blue-50 text-blue-800',
+  sending: 'bg-blue-50 text-blue-800',
+}
+
+export default function Fast2SmsAlertsPage() {
+  const { currentUser } = useAuth()
+  if (currentUser?.role !== 'master_admin')
+    return <p className="p-6 text-gray-700">Master admin access required.</p>
+  return <AlertHistory key={currentUser.id} />
+}
+
+function AlertHistory() {
+  const [cursors, setCursors] = useState<number[]>([])
+  const [data, setData] = useState<HistoryPage>()
+  const [error, setError] = useState(false)
+
+  useEffect(() => {
+    let current = true
+    setData(undefined)
+    setError(false)
+    const after = cursors.at(-1)
+    const url = '/api/admin/fast2sms?view=alerts' + (after ? '&after=' + after : '')
+    authenticatedGet(url)
+      .then(async (response) => {
+        if (!response.ok) throw Error()
+        const page = await response.json()
+        if (current) setData(page)
+      })
+      .catch(() => {
+        if (current) setError(true)
+      })
+    return () => {
+      current = false
+    }
+  }, [cursors])
+
+  return (
+    <div className="space-y-5 px-4 sm:px-0">
+      <Link
+        href="/admin/settings#fast2sms"
+        className="inline-flex items-center gap-2 text-sm font-medium text-blue-700 hover:underline"
+      >
+        <ArrowLeft size={16} /> Back to tracking settings
+      </Link>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold text-gray-900">Fast2SMS alert history</h1>
+        <button className={button} disabled={!data && !error} onClick={() => setCursors([])}>
+          <RefreshCw size={15} /> Refresh
+        </button>
+      </header>
+      <p className="text-sm text-gray-600">
+        Accepted means Fast2SMS received the request. Check delivery in Fast2SMS.
+      </p>
+      <section
+        aria-label="Tracking alerts"
+        className="overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-700 shadow-sm"
+      >
+        {error ? (
+          <p role="alert" className="p-6 text-red-700">
+            Unable to load alerts. Refresh to try again.
+          </p>
+        ) : !data ? (
+          <p role="status" className="p-6">
+            Loading alerts…
+          </p>
+        ) : !data.alerts.length ? (
+          <p className="p-6">No tracking alerts yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-gray-50 text-gray-600">
+                <tr>
+                  {['Order', 'Created', 'Status', 'Request ID or reason'].map((label) => (
+                    <th key={label} scope="col" className="whitespace-nowrap px-5 py-3 font-medium">
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {data.alerts.map((alert) => (
+                  <tr key={alert.orderId}>
+                    <th scope="row" className="whitespace-nowrap px-5 py-3 font-medium text-gray-900">
+                      #{alert.orderId}
+                    </th>
+                    <td className="whitespace-nowrap px-5 py-3">
+                      <time dateTime={alert.createdAt}>
+                        {new Date(alert.createdAt).toLocaleString('en-IN', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}
+                      </time>
+                    </td>
+                    <td className="px-5 py-3">
+                      <span
+                        className={
+                          'rounded-full px-2 py-1 text-xs font-medium capitalize ' +
+                          (colors[alert.state] || 'bg-gray-100 text-gray-700')
+                        }
+                      >
+                        {alert.state}
+                      </span>
+                    </td>
+                    <td className="min-w-48 break-all px-5 py-3">
+                      {alert.requestId || alert.reason?.replaceAll('_', ' ') || '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {(cursors.length > 0 || data?.next) && (
+          <nav
+            aria-label="Alert pages"
+            className="flex items-center justify-between border-t border-gray-200 px-5 py-3"
+          >
+            <button
+              className={button}
+              disabled={!cursors.length}
+              onClick={() => setCursors(cursors.slice(0, -1))}
+            >
+              Previous
+            </button>
+            <span>Page {cursors.length + 1}</span>
+            <button
+              className={button}
+              disabled={!data?.next}
+              onClick={() => data?.next && setCursors([...cursors, data.next])}
+            >
+              Next
+            </button>
+          </nav>
+        )}
+      </section>
+    </div>
+  )
+}

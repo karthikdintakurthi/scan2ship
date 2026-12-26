@@ -9,15 +9,27 @@ const json = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 
 async function summary() {
-  const [settings, recent] = await Promise.all([
-    prisma.fast2sms_settings.findUnique({ where: { id: 1 }, select: { enabled: true, credential: true } }),
-    prisma.fast2sms_notifications.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-      select: { orderId: true, state: true, reason: true, requestId: true },
-    }),
-  ])
-  return json({ configured: !!settings?.credential, enabled: !!settings?.enabled, recent })
+  const settings = await prisma.fast2sms_settings.findUnique({
+    where: { id: 1 },
+    select: { enabled: true, credential: true },
+  })
+  // Older open settings tabs still read recent.length. Never fetch history here.
+  return json({ configured: !!settings?.credential, enabled: !!settings?.enabled, recent: [] })
+}
+
+async function alerts(req: NextRequest) {
+  const after = req.nextUrl.searchParams.get('after')
+  if (after !== null && (!/^[1-9]\d{0,9}$/.test(after) || Number(after) > 2147483647)) {
+    return json({ error: 'Invalid alert cursor.' }, 400)
+  }
+  const size = 25
+  const rows = await prisma.fast2sms_notifications.findMany({
+    orderBy: [{ createdAt: 'desc' }, { orderId: 'desc' }],
+    ...(after ? { cursor: { orderId: Number(after) }, skip: 1 } : {}),
+    take: size + 1,
+    select: { orderId: true, createdAt: true, state: true, reason: true, requestId: true },
+  })
+  return json({ alerts: rows.slice(0, size), next: rows.length > size ? rows[size - 1].orderId : null })
 }
 
 async function handle(req: NextRequest) {
@@ -36,7 +48,10 @@ async function handle(req: NextRequest) {
     })
     if (!auth.user) return auth.response
     if (auth.user.role !== UserRole.MASTER_ADMIN) return json({ error: 'Master admin only.' }, 403)
-    if (req.method === 'GET') return await summary()
+    if (req.method === 'GET') {
+      if (req.nextUrl.searchParams.get('view') === 'alerts') return await alerts(req)
+      return await summary()
+    }
     if (!req.headers.get('authorization')?.startsWith('Bearer '))
       return json({ error: 'Sign in again.' }, 401)
     const body = await req.json().catch(() => null)

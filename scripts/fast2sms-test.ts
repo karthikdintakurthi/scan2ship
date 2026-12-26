@@ -36,9 +36,9 @@ async function run() {
     other = randomUUID(),
     user = randomUUID(),
     master = randomUUID()
-  const admin = (body?: object, actor: string = master) =>
+  const admin = (body?: object, actor: string = master, query = '') =>
     api[body ? 'POST' : 'GET'](
-      new NextRequest(url, {
+      new NextRequest(url + query, {
         method: body ? 'POST' : 'GET',
         body: body ? JSON.stringify(body) : undefined,
         headers: { Authorization: 'Bearer ' + jwt.sign({ userId: actor }, process.env.JWT_SECRET!) },
@@ -219,6 +219,35 @@ async function run() {
     assert.equal((await admin({ action: 'removeKey' })).status, 200)
     assert.equal((await settings.findFirstOrThrow()).credential, null)
     assert.equal((await settings.findFirstOrThrow()).enabled, false)
+    const history = '?view=alerts'
+    assert.equal((await admin(undefined, user, history)).status, 403)
+    assert.equal((await admin(undefined, master, history + '&after=invalid')).status, 400)
+    const createdAt = new Date(Date.now() + 10000)
+    await jobs.createMany({
+      data: Array.from({ length: 26 }, (_, i) => ({
+        orderId: 1000 + i,
+        clientId,
+        generation: 'local',
+        createdAt,
+        state: 'accepted',
+      })),
+    })
+    assert.deepEqual((await (await admin()).json()).recent, [])
+    const page = await (await admin(undefined, master, history)).json()
+    assert.equal(page.alerts.length, 25)
+    assert.equal(page.next, 1001)
+    assert.deepEqual(Object.keys(page.alerts[0]).sort(), [
+      'createdAt',
+      'orderId',
+      'reason',
+      'requestId',
+      'state',
+    ])
+    await jobs.create({ data: { orderId: 2000, clientId, generation: 'local', createdAt } })
+    const older = await (await admin(undefined, master, history + '&after=' + page.next)).json()
+    assert.equal(older.alerts[0].orderId, 1000)
+    assert.equal(older.next, null)
+    console.log('PASS bounded master-only alert history with new arrivals and tied timestamps')
     console.log('PASS no duplicate on timeout, rejection, throttling recovery and key removal')
   } finally {
     await prisma.$disconnect()

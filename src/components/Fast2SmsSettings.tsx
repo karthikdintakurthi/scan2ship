@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
+import Link from 'next/link'
 import { authenticatedGet, authenticatedPost } from '@/lib/api-client'
 import { messageId, trackingPage } from '@/lib/fast2sms/template'
 
@@ -8,7 +9,6 @@ const endpoint = '/api/admin/fast2sms'
 type Status = {
   configured: boolean
   enabled: boolean
-  recent: { orderId: number; state: string; reason: string | null; requestId: string | null }[]
 }
 
 export default function Fast2SmsSettings() {
@@ -168,28 +168,13 @@ export default function Fast2SmsSettings() {
           )}
         </>
       )}
-      <div className="border-t border-gray-200 pt-3 space-y-2 text-sm">
-        <div className="flex items-center justify-between">
-          <h3 className="font-medium text-gray-900">Recent alerts</h3>
-          <button disabled={busy} onClick={() => load()} className={secondary}>
-            {busy ? 'Loading…' : 'Refresh'}
-          </button>
-        </div>
-        {status?.recent.length === 0 && <p className="text-gray-500">No tracking alerts yet.</p>}
-        {status?.recent.map((row) => (
-          <div key={row.orderId} className="flex flex-wrap justify-between gap-x-2">
-            <span>Order #{row.orderId}</span>
-            <span className="capitalize">{row.state}</span>
-            <span className="text-gray-600 break-all">
-              {row.requestId || row.reason?.replaceAll('_', ' ')}
-            </span>
-          </div>
-        ))}
-        {!!status?.recent.length && (
-          <p className="text-xs text-gray-600">
-            Accepted means Fast2SMS received the request. Check delivery in Fast2SMS.
-          </p>
-        )}
+      <div className="border-t border-gray-200 pt-3">
+        <Link
+          href="/admin/settings/fast2sms-alerts"
+          className="text-sm font-medium text-blue-700 hover:underline"
+        >
+          View alert history →
+        </Link>
       </div>
     </section>
   )
