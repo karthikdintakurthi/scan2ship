@@ -55,10 +55,16 @@ export function orderLinks(orderId: number) {
   return { view, download: view + '?download=waybill' }
 }
 
-export function orderCreated(orderId: number, awb: string | null | undefined, courier: string) {
+export function orderCreated(
+  orderId: number,
+  awb: string | null | undefined,
+  courier: string,
+  reference?: string,
+) {
   const links = orderLinks(orderId)
   return [
     '✅ *Order #' + orderId + ' created*',
+    ...(reference ? ['Reference: ' + reference] : []),
     'Courier: ' + courier,
     awb ? 'AWB ' + awb : 'Tracking pending. No AWB assigned yet.',
     '',

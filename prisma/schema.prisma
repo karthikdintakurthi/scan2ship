@@ -679,14 +679,16 @@ model shipment_bookings {
 
 // Keep the existing orders schema and manual path independent of this module.
 model whatsapp_settings {
-  clientId  String             @id
-  enabled   Boolean            @default(false)
-  automatic Boolean            @default(false)
-  allowCod  Boolean            @default(false)
-  pickup    String?
-  courier   String?
-  updatedAt DateTime           @updatedAt
-  senders   whatsapp_senders[]
+  clientId                   String             @id
+  fieldRules                 Json               @default("{}")
+  preventDuplicateReferences Boolean            @default(false)
+  enabled                    Boolean            @default(false)
+  automatic                  Boolean            @default(false)
+  allowCod                   Boolean            @default(false)
+  pickup                     String?
+  courier                    String?
+  updatedAt                  DateTime           @updatedAt
+  senders                    whatsapp_senders[]
 }
 
 model whatsapp_senders {

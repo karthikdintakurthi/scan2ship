@@ -24,6 +24,29 @@ Use db push only on an empty throwaway database. The migration for an existing i
 
 The test exercises delivery, duplicate notifications, delayed retries, expired leases, recovery after a failed publish, access checks and disabled-mode web orders. For a separate local Meta pilot with plain Next.js outside Vercel, run `npm run whatsapp:worker` against the isolated local database. The polling script is a local fallback. Never start it alongside deployed processing.
 
+## Client order field requirements
+
+Apply `20261226060000_whatsapp_field_rules` after the original WhatsApp migration and regenerate Prisma Client before running the new worker. Existing clients keep their settings and sender list. The new policy starts empty and duplicate blocking starts off.
+
+In **Master Admin → Client Settings → WhatsApp orders → Order field requirements**, configure a client and save WhatsApp settings. These rules apply to that client's WhatsApp senders, including automatic bookings and drafts approved through the inbox. Web orders and bulk imports are unchanged.
+
+- **Default** keeps existing behaviour, including generated references and no separate product details. Select Optional or Mandatory to capture either new field.
+- **Optional** accepts supplied values. Existing shipment defaults and limits still apply to required shipping data. Optional reseller fields leave missing values blank instead of using company details.
+- **Mandatory** requires an explicit value in the message, a follow-up answer or a staff correction in the inbox. Defaults cannot satisfy it. Required recipient information, positive COD amounts, serviceability and courier limits are always checked.
+
+For example, set Order reference to Mandatory and label it "Invoice No". Set Product details to Mandatory for a client who needs a packing list. The sender can include these lines with the address or reply to the bot later.
+
+```text
+Invoice No: ORD-04582
+Product details: 2 gold bangles, SKU-25
+Weight: 250g
+Payment: prepaid
+```
+
+Use one labelled value per line. A single requested reference or product list can be answered directly. Keep references to 80 characters using letters, digits, dots, hyphens, underscores or slashes. Leading zeros are preserved. Waybills use the existing reference format with the mobile suffix. Product details allow up to 2,000 characters and print separately from the courier's product description.
+
+**Block duplicate order references** checks the client's orders and retained booking records before submitting a WhatsApp booking. The comparison ignores case and the generated mobile suffix. A duplicate requires a corrected reference or cancellation. This check does not change the manual order form or impose a database-wide constraint.
+
 ## Order feedback
 
 The bot quotes the original address in request replies and updates its [WhatsApp reaction](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/reaction-messages) as the request progresses. HELP, linking and the multi-order selection menu have no address target.

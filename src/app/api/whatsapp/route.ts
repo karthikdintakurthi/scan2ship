@@ -7,6 +7,7 @@ import { getOrderOptions } from '@/lib/whatsapp/settings'
 import { notifyWorker } from '@/lib/whatsapp/queue'
 import { closed } from '@/lib/whatsapp/conversation'
 import { labels, type Fields } from '@/lib/whatsapp/fields'
+import { applyRequirements, captures, fieldNames, parseRules } from '@/lib/whatsapp/rules'
 
 const json = (data: unknown, status = 200) =>
   NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -33,7 +34,10 @@ async function handle(req: NextRequest) {
     // Keep the inbox independent of the allowlist and client/sender defaults.
     const [choices, availability, requests, failures] = await Promise.all([
       getOrderOptions(clientId, user.role === UserRole.CHILD_USER ? user.pickupLocations || [] : undefined),
-      prisma.whatsapp_settings.findUnique({ where: { clientId }, select: { enabled: true } }),
+      prisma.whatsapp_settings.findUnique({
+        where: { clientId },
+        select: { enabled: true, fieldRules: true },
+      }),
       prisma.whatsapp_order_requests.findMany({
         where,
         select: {
@@ -69,12 +73,19 @@ async function handle(req: NextRequest) {
           take: 100,
         })
       : []
+    const rules = parseRules(availability?.fieldRules ?? {})
+    const fieldLabels = fieldNames(rules)
+    for (const key of ['reference_number', 'product_details'] as const) {
+      if (!captures(rules, key)) delete fieldLabels[key]
+    }
     return json({
       ...choices,
+      fieldLabels,
       orderingEnabled: availability?.enabled ?? false,
       failures,
       requests: requests.map(({ details, sender, ...r }) => {
         const d = open<Fields>(details)
+        if (!closed.includes(r.status)) applyRequirements(d, rules)
         return {
           ...r,
           staffName: names.get(sender.userId) || 'Inactive user',

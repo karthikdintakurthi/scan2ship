@@ -3,10 +3,12 @@
 import { useEffect, useState, useCallback, useRef, FormEvent } from 'react'
 import Link from 'next/link'
 import { labels } from '@/lib/whatsapp/labels'
+import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 import { MessageCircle, RefreshCw } from 'lucide-react'
 
 type Option = { id: string; label: string }
 type Inbox = {
+  fieldLabels?: Record<string, string>
   orderingEnabled: boolean
   pickup: Option[]
   courier: Option[]
@@ -231,7 +233,7 @@ export default function WhatsAppPage() {
                         </p>
                       )}
                       <div className="grid gap-3 sm:grid-cols-2">
-                        {Object.entries(labels).map(([k, label]) => (
+                        {Object.entries(data.fieldLabels || labels).map(([k, label]) => (
                           <label
                             key={k}
                             className={current.missing.includes(k) ? 'text-amber-800 font-semibold' : ''}
@@ -248,6 +250,14 @@ export default function WhatsAppPage() {
                                 ]}
                                 value={current.fields[k]}
                                 empty="Select"
+                              />
+                            ) : k === 'product_details' ? (
+                              <textarea
+                                className={input}
+                                name={k}
+                                rows={3}
+                                maxLength={PRODUCT_DETAILS_MAX_LENGTH}
+                                defaultValue={current.fields[k]}
                               />
                             ) : (
                               <input className={input} name={k} defaultValue={current.fields[k]} />

@@ -4,7 +4,9 @@ import { prisma } from '@/lib/prisma'
 import { CreditService } from '@/lib/credit-service'
 import { react } from './feedback'
 import { hash, open, reply, seal, type Envelope } from './meta'
-import { extract, isAddress, labels, missing, patch, quick, type Fields } from './fields'
+import { extract, isAddress, missing, patch, quick, type Fields } from './fields'
+import { applyRequirements, configurable, fieldNames } from './rules'
+import { directAnswer, isPackingList, splitOrderInput, verifiedExtraction } from './order-input'
 import type { Context } from './context'
 
 export const closed = ['COMPLETED', 'CANCELLED', 'EXPIRED', 'BOOKING', 'BOOKING_UNCONFIRMED']
@@ -50,6 +52,7 @@ export async function processInput(m: Message, c: Context) {
   let text = input.text.trim()
   const senderId = m.senderId
   const { clientId } = c.s
+  const labels = fieldNames(c.rules)
   const where = { clientId, senderId }
   const answer = (body?: Envelope, id?: string) =>
     prisma.$transaction(async (tx) => {
@@ -116,16 +119,23 @@ export async function processInput(m: Message, c: Context) {
   if (/^new$/i.test(text))
     return answer({ text: 'Start your next message with NEW followed by the new address.' })
   const cmd = command.test(text) ? text.toUpperCase() : ''
+  const parts = splitOrderInput(text.replace(/^new\s+/i, ''), c.rules)
+  const addressText = parts.remaining
   const fresh =
     !id &&
     (/^new\s+/i.test(text) ||
-      isAddress(text) ||
-      (!pending.length && !cmd && text.split(/\s+/).length >= 3 && /\d/.test(text)))
+      (isAddress(addressText) && !pending.some((p) => isPackingList(addressText, p.missing))) ||
+      (!pending.length && !cmd && addressText.split(/\s+/).length >= 3 && /\d/.test(addressText)))
   let r = id ? await prisma.whatsapp_order_requests.findFirst({ where: { ...where, id } }) : null
   if (id && !r) return answer({ text: 'Request unavailable. Send PENDING to see your requests.' })
   if (!id && !fresh) {
     const candidates = pending.filter(
-      (p) => cmd || Object.keys(quick(text, p.missing, c.options) || {}).some((k) => p.missing.includes(k)),
+      (p) =>
+        cmd ||
+        [
+          ...Object.keys(parts.fields),
+          ...Object.keys(directAnswer(text, p.missing, c.rules) || quick(text, p.missing, c.options) || {}),
+        ].some((k) => p.missing.includes(k)),
     )
     if (candidates.length === 1) r = candidates[0]
     else if (pending.length === 1) r = pending[0]
@@ -177,6 +187,7 @@ export async function processInput(m: Message, c: Context) {
   }
   const requestId = r?.id || 'WA' + hash(m.key).slice(0, 12).toUpperCase()
   const d: Fields = r ? open(r.details) : { ...c.defaults }
+  applyRequirements(d, c.rules)
   const confirm =
     cmd === 'CONFIRM' && !!r && ['AWAITING_CONFIRMATION', 'POSSIBLE_DUPLICATE'].includes(r.status)
   const dashboard = m.direction === 'dashboard'
@@ -184,16 +195,26 @@ export async function processInput(m: Message, c: Context) {
   let analysis = false
   let credits = false
   let changed: Fields = {}
+  let supplied: Fields = {}
   if (dashboard && approved) {
-    changed = patch(input.fields || {}, c.options)
+    supplied = input.fields || {}
+    changed = patch(supplied, c.options)
     delete d._review
     delete d._original
   } else if (!cmd || d._original) {
     text = d._original || text.replace(/^new\s+/i, '')
     const original = !!d._original
-    const simple = r && !original ? quick(text, r.missing, c.options) : null
-    if (simple) changed = patch(simple, c.options)
-    else if (text) {
+    const parsed = original ? splitOrderInput(text, c.rules) : parts
+    const remaining = parsed.remaining
+    const unanswered = r?.missing.filter((k) => !(k in parsed.fields)) || []
+    const simple =
+      r && !original && (!isAddress(remaining) || isPackingList(remaining, unanswered))
+        ? directAnswer(remaining, unanswered, c.rules) || quick(remaining, unanswered, c.options)
+        : null
+    if (simple) {
+      supplied = simple
+      changed = patch(simple, c.options)
+    } else if (remaining) {
       if (
         !r?.charged &&
         !(await CreditService.hasSufficientCredits(clientId, CreditService.getCreditCost('TEXT_PROCESSING')))
@@ -216,7 +237,7 @@ export async function processInput(m: Message, c: Context) {
         if (fresh && m.attempts === 1) await react(c, m.metaId, 'PROCESSING')
         let result
         try {
-          result = await extract(text, r?.missing || [])
+          result = await extract(remaining, r?.missing || [])
         } catch (e) {
           if (m.attempts < 3) throw e
           result = { data: {}, ambiguous: true }
@@ -226,15 +247,29 @@ export async function processInput(m: Message, c: Context) {
           if (d._original) delete d._review
           delete d._original
         }
-        changed = patch(result.data, c.options)
-        if (result.ambiguous || (r && !original && isAddress(text) && !r.missing.includes('address')))
+        supplied = verifiedExtraction(result.data, remaining)
+        // Keep the legacy optional extraction path, but never treat a model
+        // guess as proof, even if requirements tighten before booking.
+        const extracted = { ...result.data }
+        delete extracted.reference_number
+        delete extracted.product_details
+        for (const key of configurable) {
+          if (c.rules[key]?.mode === 'mandatory' && !(key in supplied)) delete extracted[key]
+        }
+        changed = patch(extracted, c.options)
+        if (result.ambiguous || (r && !original && isAddress(remaining) && !r.missing.includes('address')))
           d._review = 'Check the recipient and destination in Scan2Ship.'
         analysis = Object.values(changed).some(Boolean)
-        if (!r && !analysis && !result.ambiguous) {
+        if (!r && !analysis && !Object.keys(parsed.fields).length && !result.ambiguous) {
           await react(c, m.metaId, 'AWAITING_INFORMATION')
           return answer({ text: help })
         }
       }
+    }
+    if (!credits) {
+      supplied = { ...supplied, ...parsed.fields }
+      Object.assign(changed, patch(parsed.fields, c.options))
+      if (parsed.conflict) d._review = 'Conflicting order details. Check this request in Scan2Ship.'
     }
   }
   if (r && !cmd && !dashboard && !credits && !d._review && !Object.keys(changed).length) {
@@ -260,10 +295,22 @@ export async function processInput(m: Message, c: Context) {
   )
     d._corrected = 'yes'
   Object.assign(d, changed)
+  const provided = new Set((d._provided || '').split(',').filter(Boolean))
+  for (const key of configurable) {
+    if (!(key in changed)) continue
+    if (changed[key] && key in supplied) provided.add(key)
+    else provided.delete(key)
+    if (key === 'reference_number' || key === 'product_details') {
+      if (supplied[key] && !changed[key]) d['_invalid_' + key] = 'yes'
+      else delete d['_invalid_' + key]
+    }
+  }
+  d._provided = [...provided].join(',')
+  applyRequirements(d, c.rules)
   if (d.payment === 'prepaid') delete d.cod_amount
   if (d._review && d._original)
     d._review = 'Could not extract the address. Send RESUME ' + requestId + ' or review in Scan2Ship.'
-  const needs = missing(d, c.config, c.options)
+  const needs = missing(d, c.config, c.options, c.rules)
   const next = needs[0]
   const prompt: Envelope = { text: '', version: (r?.version || 0) + 1 }
   const prefix = requestId + ' · ' + (d.name || 'New order') + '\n'
@@ -281,6 +328,9 @@ export async function processInput(m: Message, c: Context) {
     '₹' + d.package_value,
     d.total_items + ' item(s)',
     d.product_description,
+    ...(d.reference_number ? [labels.reference_number + ': ' + d.reference_number] : []),
+    ...(d.product_details ? [labels.product_details + ': ' + d.product_details] : []),
+    ...['reseller_name', 'reseller_mobile'].filter((k) => d[k]).map((k) => labels[k] + ': ' + d[k]),
   ].join(' · ')
   const courier = c.couriers.find((x) => x.code === d.courier)
   if (d.courier?.toLowerCase() === 'dtdc_api' && selected('pickup')) {
@@ -322,6 +372,15 @@ export async function processInput(m: Message, c: Context) {
     status = 'AWAITING_INFORMATION'
     prompt.text =
       'Please provide ' + needs.map((k) => labels[k]).join(', ') + '. Reply here with one or more details.'
+    if (d._invalid_reference_number)
+      prompt.text += ' Use a reference of up to 80 letters, digits, dots, slashes, underscores or hyphens.'
+    if (d._invalid_product_details) prompt.text += ' Send product details of up to 2,000 characters.'
+    if (needs.length > 1 && needs.some((k) => k === 'reference_number' || k === 'product_details'))
+      prompt.text +=
+        '\nPut each label and value on its own line, e.g. ' +
+        (needs.includes('reference_number')
+          ? labels.reference_number + ': ORD-4582'
+          : labels.product_details + ': Blue silk saree')
     if (next === 'pickup' || next === 'courier' || next === 'payment') {
       status = 'AWAITING_SELECTION'
       const choices =
@@ -366,6 +425,17 @@ export async function processInput(m: Message, c: Context) {
         { id: 'ACT:CANCEL', title: 'Cancel request' },
       ]
     }
+  }
+  // Interactive messages have a smaller body limit. Never hide the end of a
+  // product list behind a truncated confirmation button.
+  if (prompt.choices && (prefix + prompt.text).length > 1024) {
+    delete prompt.choices
+    if (status === 'AWAITING_CONFIRMATION' || status === 'POSSIBLE_DUPLICATE')
+      prompt.text += '\nReply CONFIRM or CANCEL.'
+  }
+  if ((prefix + prompt.text).length > 4096) {
+    status = 'NEEDS_REVIEW'
+    prompt.text = 'This summary is too long for WhatsApp. Review the full order in Scan2Ship.'
   }
   await prisma.$transaction(async (tx) => {
     let charged = r?.charged || false

@@ -8,6 +8,7 @@ import { open, reply, type Envelope } from './meta'
 import { bookingNotice, orderCreated } from './feedback'
 import { finish } from './conversation'
 import { clean, missing, type Fields } from './fields'
+import { fieldNames, applyRequirements } from './rules'
 import type { Context } from './context'
 
 export async function book(m: Message, c: Context) {
@@ -21,11 +22,11 @@ export async function book(m: Message, c: Context) {
   const key = 'whatsapp:' + r.id
   const requestKey = shipmentRequestKey(clientId, userId, key)
   const lookup = () => prisma.shipment_bookings.findUnique({ where: { requestKey, clientId } })
-  const settle = (status: string, text: string, orderId?: number) =>
+  const settle = (status: string, text: string, orderId?: number, needs?: string[]) =>
     prisma.$transaction(async (tx) => {
       await tx.whatsapp_order_requests.update({
         where: { id: r.id, version: r.version },
-        data: { status, orderId, version: { increment: 1 } },
+        data: { status, orderId, missing: needs, version: { increment: 1 } },
       })
       await finish(tx, m, r.id)
       await reply(
@@ -42,7 +43,7 @@ export async function book(m: Message, c: Context) {
     })
   const courierName = c.options.courier.find((o) => o.id === d.courier)?.label || d.courier
   const success = (id: number, awb: string | null | undefined) =>
-    settle('COMPLETED', orderCreated(id, awb, courierName), id)
+    settle('COMPLETED', orderCreated(id, awb, courierName, d.reference_number), id)
   const uncertain = async () => {
     const claim = await lookup()
     const reference = claim?.carrierOrderId || claim?.reference
@@ -57,14 +58,41 @@ export async function book(m: Message, c: Context) {
   const existing = await lookup()
   if (existing?.orderId) return success(existing.orderId, existing.awb)
   if (existing && existing.status !== 'booked') return uncertain()
-  if (
-    !pickup ||
-    missing(d, c.config, c.options).length ||
-    d._review ||
-    (d.payment === 'cod' && !c.s.settings.allowCod)
-  ) {
+  applyRequirements(d, c.rules)
+  const needs = missing(d, c.config, c.options, c.rules)
+  const labels = fieldNames(c.rules)
+  if (!existing && needs.length && !d._review) {
+    return settle(
+      'AWAITING_INFORMATION',
+      'Please provide ' + needs.map((k) => labels[k]).join(', ') + '.',
+      undefined,
+      needs,
+    )
+  }
+  if (!pickup || needs.length || d._review || (d.payment === 'cod' && !c.s.settings.allowCod)) {
     if (existing) return uncertain()
     return settle('NEEDS_REVIEW', 'Settings or permissions changed. Review in Scan2Ship.')
+  }
+  // The worker serializes bookings per client. Check the raw reference, not
+  // just the formatted reference with this recipient's mobile appended.
+  if (!existing && c.s.settings.preventDuplicateReferences && d.reference_number) {
+    const [used] = await prisma.$queryRaw<{ found: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM orders WHERE "clientId" = ${clientId} AND
+          (lower(reference_number) = lower(${d.reference_number})
+           OR lower(reference_number) = lower(${d.reference_number}) || '-' || right(mobile,10))
+        UNION ALL
+        SELECT 1 FROM shipment_bookings WHERE "clientId" = ${clientId} AND
+          lower(regexp_replace(reference, '-[0-9]{10}$', '')) = lower(${d.reference_number})
+      ) AS found
+    `
+    if (used.found)
+      return settle(
+        'AWAITING_INFORMATION',
+        labels.reference_number + ' already used. Send a different reference or CANCEL.',
+        undefined,
+        ['reference_number'],
+      )
   }
   if (!existing && input.action === 'auto') {
     const recent = await prisma.orders.findFirst({
@@ -113,10 +141,16 @@ export async function book(m: Message, c: Context) {
         package_value: d.package_value,
         total_items: d.total_items,
         product_description: d.product_description,
+        product_details: d.product_details || null,
+        reference_number: d.reference_number || undefined,
         is_cod: d.payment === 'cod',
         cod_amount: d.payment === 'cod' ? d.cod_amount : null,
-        reseller_name: d.reseller_name || (fallback ? clean(c.client.companyName) : null),
-        reseller_mobile: d.reseller_mobile || (fallback ? c.client.phone : null),
+        reseller_name:
+          d.reseller_name ||
+          (fallback && c.rules.reseller_name?.mode !== 'optional' ? clean(c.client.companyName) : null),
+        reseller_mobile:
+          d.reseller_mobile ||
+          (fallback && c.rules.reseller_mobile?.mode !== 'optional' ? c.client.phone : null),
         dtdcProduction: courier === 'dtdc_api' ? d._dtdc === 'live' : undefined,
         creationPattern: 'whatsapp_text',
       },

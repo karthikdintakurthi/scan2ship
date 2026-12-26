@@ -12,6 +12,8 @@ export const labels: Record<string, string> = {
   weight: 'Weight in grams',
   package_value: 'Package value in ₹',
   total_items: 'Item count',
+  reference_number: 'Order reference',
+  product_details: 'Product details',
   product_description: 'Product description',
   reseller_name: 'Reseller name',
   reseller_mobile: 'Reseller mobile',

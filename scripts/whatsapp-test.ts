@@ -686,6 +686,138 @@ async function run() {
   }
   console.log('PASS final attempt distinguishes saved orders, uncertain bookings and confirmed failures')
 
+  timeout = false
+  const mandatory = { mode: 'mandatory' }
+  const rules = {
+    reference_number: { ...mandatory, label: 'Invoice No' },
+    product_details: { ...mandatory, label: 'Packing list' },
+    weight: mandatory,
+  }
+  const policy = { ...enable, courier: 'delhivery', fieldRules: rules, preventDuplicateReferences: true }
+  assert.equal((await manage(clientId, policy, userId)).status, 403)
+  assert.equal(
+    (await manage(clientId, { ...policy, fieldRules: { mobile: { mode: 'optional' } } })).status,
+    400,
+  )
+  assert.equal((await manage(clientId, policy)).status, 200)
+  assert.equal((await manage(clientId, { ...enable, courier: 'delhivery' })).status, 200)
+  assert.deepEqual((await (await manage(clientId)).json()).settings.fieldRules, rules)
+  assert.deepEqual((await (await manage(other)).json()).settings.fieldRules, {})
+  const beforeRules = await orders()
+  const beforeBookings = bookings
+  // No defaults or ungrounded model guesses may satisfy the mandatory fields.
+  fields = {
+    ...base,
+    mobile: '9000000020',
+    pincode: '636010',
+    weight: '100',
+    reference_number: 'invented',
+    product_details: 'invented',
+  }
+  const ask = await say(addr + fields.mobile + ' 636010')
+  assert.match(ask.text, /Invoice No/)
+  assert.match(ask.text, /Packing list/)
+  assert.match(ask.text, /Weight/)
+  const waiting = (await (await dashboard()).json()).requests.find((row: { id: string }) =>
+    ask.text.includes(row.id),
+  )
+  assert.equal(waiting.fields.weight, '')
+  assert.equal(waiting.fields.reference_number, '')
+  await dashboard({
+    action: 'approve',
+    id: waiting.id,
+    version: waiting.version,
+    fields: { _provided: 'weight,reference_number' },
+  })
+  await drain()
+  assert.equal(bookings, beforeBookings)
+  const followUp = await say('Invoice No: 00123456\nWeight: 0.5 kg', sent.at(-1)!.id)
+  assert.match(followUp.text, /Packing list/)
+  assert.doesNotMatch(followUp.text, /Invoice No/)
+  assert.equal(await orders(), beforeRules)
+  const receipt = await say('Blue & gold saree, 2 pieces', followUp.id)
+  assert.match(receipt.text, /Reference: 00123456/)
+  assert.equal(receipt.quote, ask.quote)
+  const savedOrder = await prisma.orders.findFirstOrThrow({ where: { clientId, mobile: fields.mobile } })
+  assert.equal(savedOrder.reference_number, '00123456-' + fields.mobile)
+  assert.equal(savedOrder.weight, 500)
+  assert.equal(savedOrder.product_details, 'Blue & gold saree, 2 pieces')
+  assert.notEqual(savedOrder.product_description, savedOrder.product_details)
+  const waybill = await labelRoute.GET(adminRequest(userId), {
+    params: Promise.resolve({ id: String(savedOrder.id) }),
+  })
+  assert.equal(waybill.status, 200)
+  const html = await waybill.text()
+  assert.match(html, /00123456-9000000020/)
+  assert.match(html, /Blue &amp; gold saree, 2 pieces/)
+  fields = { ...base, mobile: '9000000021', pincode: '636010' }
+  const repeated = await say(
+    addr + fields.mobile + ' 636010\nOrder ID: 00123456\nProduct: Silver necklace\nWeight: 250g',
+  )
+  assert.match(repeated.text, /already used/)
+  assert.equal(bookings, beforeBookings + 1)
+  const fixed = await say('INV-0021', repeated.id)
+  assert.match(fixed.text, /Reference: INV-0021/)
+  assert.equal(bookings, beforeBookings + 2)
+  // Re-check a tightened rule between input processing and the carrier call.
+  fields = { ...base, mobile: '9000000022', pincode: '636010' }
+  await post(addr + fields.mobile + ' 636010\nOrder ID: INV-22\nProduct: Earrings\nWeight: 250g')
+  assert(await tick())
+  assert.equal(
+    (await manage(clientId, { ...policy, fieldRules: { ...rules, payment: mandatory } })).status,
+    200,
+  )
+  await drain()
+  assert.match(sent.at(-1)!.text, /Payment/)
+  assert.equal(bookings, beforeBookings + 2)
+  await say('CANCEL', sent.at(-1)!.id)
+  assert.equal(
+    (
+      await manage(clientId, {
+        ...policy,
+        automatic: false,
+        fieldRules: { reference_number: { mode: 'optional' }, product_details: mandatory },
+      })
+    ).status,
+    200,
+  )
+  fields = { ...base, mobile: '9000000023', pincode: '636010' }
+  const preview = await say(addr + fields.mobile + ' 636010\nOrder ID: INV-23\nProduct: Green necklace')
+  assert.match(preview.text, /Confirm these details/)
+  assert.match(preview.text, /INV-23/)
+  assert.match(preview.text, /Green necklace/)
+  await say('CANCEL', preview.id)
+  fields = { ...base, mobile: '9000000024', pincode: '636010' }
+  const packing = await say(addr + fields.mobile + ' 636010')
+  assert.match(packing.text, /Product details/)
+  assert.doesNotMatch(packing.text, /Order reference/)
+  const items = '1 necklace\n2 bangles\n1 gift box'
+  const listConfirmation = await say(items, packing.id)
+  assert(listConfirmation.text.includes(items))
+  assert.match(listConfirmation.text, /Confirm these details/)
+  await say('CANCEL', listConfirmation.id)
+  // A bare numeric reference must keep leading zeroes. Explicit references
+  // belonging to another tenant do not block this client.
+  await prisma.shipment_bookings.create({
+    data: { clientId: other, requestKey: id(), fingerprint: id(), reference: '000042-9000000099' },
+  })
+  assert.equal(
+    (await manage(clientId, { ...policy, fieldRules: { reference_number: mandatory } })).status,
+    200,
+  )
+  fields = { ...base, mobile: '9000000025', pincode: '636010' }
+  const askRef = await say(addr + fields.mobile + ' 636010')
+  assert.match(askRef.text, /Order reference/)
+  assert.match((await say('000042', askRef.id)).text, /Reference: 000042/)
+  assert.equal(bookings, beforeBookings + 3)
+  assert.equal(
+    (await manage(clientId, { ...enable, fieldRules: {}, preventDuplicateReferences: false })).status,
+    200,
+  )
+  console.log(
+    'PASS client policies, mandatory follow-ups, duplicate blocking, label printing and booking revalidation',
+  )
+
   // A committed job survives a failed publish. Only authenticated cron runs can reclaim it.
   const initialReplies = sent.length
   offline = true

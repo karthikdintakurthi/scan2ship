@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { hash } from './meta'
+import { captures, parseRules, type FieldRules } from './rules'
 
 const json = (data: unknown, status = 200) =>
   NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -69,7 +70,21 @@ export async function saveWhatsAppSettings(clientId: string, b: Record<string, u
   )
     return fail('Invalid defaults')
   if (action === 'settings') {
-    const data = { ...defaults, enabled: b.enabled === true, allowCod: b.allowCod === true }
+    // Older clients saving just the original defaults must not reset the policy.
+    let policy: { fieldRules: FieldRules; preventDuplicateReferences: boolean } | undefined
+    if ('fieldRules' in b || 'preventDuplicateReferences' in b) {
+      try {
+        const fieldRules = parseRules(b.fieldRules)
+        if ('preventDuplicateReferences' in b && typeof b.preventDuplicateReferences !== 'boolean')
+          return fail('Invalid duplicate check.')
+        if (b.preventDuplicateReferences && !captures(fieldRules, 'reference_number'))
+          return fail('Set order reference to Optional or Mandatory to check duplicates.')
+        policy = { fieldRules, preventDuplicateReferences: b.preventDuplicateReferences === true }
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+    }
+    const data = { ...defaults, ...policy, enabled: b.enabled === true, allowCod: b.allowCod === true }
     await prisma.whatsapp_settings.upsert({
       where: { clientId },
       create: { clientId, ...data },

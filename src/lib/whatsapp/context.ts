@@ -6,6 +6,7 @@ import {
   type UserRole,
 } from '@/lib/auth-middleware'
 import { clean, type Fields } from './fields'
+import { parseRules } from './rules'
 
 export async function context(senderId: string) {
   const s = await prisma.whatsapp_senders.findUnique({ where: { id: senderId }, include: { settings: true } })
@@ -72,6 +73,7 @@ export async function context(senderId: string) {
     package_value: clean(config?.defaultPackageValue),
     total_items: clean(config?.defaultTotalItems),
   }
-  return { s, user, client: u.clients, config, defaults, options: { pickup, courier }, couriers }
+  const rules = parseRules(s.settings.fieldRules)
+  return { s, user, client: u.clients, config, defaults, rules, options: { pickup, courier }, couriers }
 }
 export type Context = NonNullable<Awaited<ReturnType<typeof context>>>

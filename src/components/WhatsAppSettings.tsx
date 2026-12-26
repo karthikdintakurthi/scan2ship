@@ -2,11 +2,20 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { MessageCircle, RefreshCw } from 'lucide-react'
+import { configurable, type FieldRules } from '@/lib/whatsapp/rules'
+import { labels } from '@/lib/whatsapp/labels'
 
 type Option = { id: string; label: string }
 type Defaults = { automatic: boolean; pickup: string | null; courier: string | null }
 type Preferences = {
-  settings: (Defaults & { enabled: boolean; allowCod: boolean }) | null
+  settings:
+    | (Defaults & {
+        enabled: boolean
+        allowCod: boolean
+        fieldRules?: FieldRules
+        preventDuplicateReferences?: boolean
+      })
+    | null
   pickup: Option[]
   courier: Option[]
   users: { id: string; name: string }[]
@@ -27,6 +36,67 @@ const primary =
 const secondary =
   'rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-800 hover:bg-slate-50'
 const check = 'flex items-center gap-2 accent-emerald-700'
+
+function OrderRequirements({ settings }: { settings: Preferences['settings'] }) {
+  const rules = settings?.fieldRules
+  const [referenceMode, setReferenceMode] = useState<string>(rules?.reference_number?.mode || 'default')
+  return (
+    <fieldset className="min-w-0 space-y-3 border-t border-slate-200 pt-4">
+      <legend className="float-left w-full font-semibold text-base">Order field requirements</legend>
+      <p className="clear-both pt-1 text-slate-600">
+        Default keeps current behaviour. Optional accepts details when supplied. Mandatory asks the sender for
+        a value before booking, even when a default exists. Recipient and courier requirements still apply.
+      </p>
+      <p className="text-slate-600">
+        Choose Optional or Mandatory to print the sender’s order reference or product details on waybills.
+        References include the recipient’s mobile suffix. Product details are separate from the courier
+        description.
+      </p>
+      <div className="overflow-hidden rounded-lg border border-slate-200 divide-y divide-slate-200">
+        <div className="hidden sm:grid grid-cols-3 gap-3 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+          <span>Order field</span>
+          <span>Requirement</span>
+          <span>Custom WhatsApp label</span>
+        </div>
+        {configurable.map((key) => (
+          <div key={key} className="grid items-center gap-2 p-3 sm:grid-cols-3 sm:gap-3">
+            <label htmlFor={'wa-mode-' + key} className="font-medium">
+              {labels[key]}
+            </label>
+            <select
+              id={'wa-mode-' + key}
+              name={'mode.' + key}
+              className={field}
+              defaultValue={rules?.[key]?.mode || 'default'}
+              onChange={key === 'reference_number' ? (e) => setReferenceMode(e.target.value) : undefined}
+            >
+              <option value="default">Default</option>
+              <option value="optional">Optional</option>
+              <option value="mandatory">Mandatory</option>
+            </select>
+            <input
+              className={field}
+              name={'label.' + key}
+              aria-label={'Custom label for ' + labels[key]}
+              placeholder={key === 'reference_number' ? 'e.g. Invoice No' : labels[key]}
+              maxLength={40}
+              defaultValue={rules?.[key]?.label || ''}
+            />
+          </div>
+        ))}
+      </div>
+      <label className={check + (referenceMode === 'default' ? ' text-slate-500' : '')}>
+        <input
+          type="checkbox"
+          name="preventDuplicateReferences"
+          disabled={referenceMode === 'default'}
+          defaultChecked={settings?.preventDuplicateReferences}
+        />
+        Block duplicate order references for this client, even across different mobile numbers
+      </label>
+    </fieldset>
+  )
+}
 
 function DefaultFields({
   data,
@@ -121,7 +191,20 @@ export default function WhatsAppSettings({
   }, [code])
   async function save(action: 'settings' | 'add' | 'edit' | 'disable', id?: string, form?: HTMLFormElement) {
     if (busy) return
-    const values = form ? Object.fromEntries(new FormData(form)) : {}
+    const values: Record<string, unknown> = form ? Object.fromEntries(new FormData(form)) : {}
+    if (action === 'settings') {
+      const fieldRules = Object.fromEntries(
+        configurable.map((key) => {
+          const mode = values['mode.' + key]
+          const label = values['label.' + key]
+          delete values['mode.' + key]
+          delete values['label.' + key]
+          return [key, { mode, label }]
+        }),
+      )
+      values.fieldRules = fieldRules
+      values.preventDuplicateReferences = !!values.preventDuplicateReferences
+    }
     setBusy(true)
     setNotice(undefined)
     try {
@@ -221,6 +304,7 @@ export default function WhatsAppSettings({
               Staff must confirm each order unless automatic booking is enabled for both the client and the
               sender.
             </p>
+            <OrderRequirements settings={data.settings} />
             <div className="flex items-center gap-3">
               <button className={primary}>Save WhatsApp settings</button>
               {message('settings')}
