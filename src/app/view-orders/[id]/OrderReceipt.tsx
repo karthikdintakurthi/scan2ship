@@ -1,9 +1,10 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Download, Package } from 'lucide-react'
 import { authenticatedFetch } from '@/lib/api-client'
+import { WaybillPrintDialog, type PrintAction } from '@/components/WaybillPrint'
 import { useAuth } from '@/contexts/AuthContext'
 
 type Order = {
@@ -25,46 +26,6 @@ type Order = {
   weight: number
 }
 
-async function downloadLabel(id: number, signal: AbortSignal) {
-  const res = await authenticatedFetch('/api/orders/' + id + '/waybill', { cache: 'no-store', signal })
-  if (!res.ok || !res.headers.get('content-type')?.startsWith('text/html')) throw Error('Label unavailable')
-  // The universal label is a standalone printable document. Never insert
-  // order-supplied markup into the signed-in page or run scripts in the file.
-  const { default: purify } = await import('isomorphic-dompurify')
-  const html = purify.sanitize(await res.text(), {
-    WHOLE_DOCUMENT: true,
-    ALLOWED_TAGS: [
-      'html',
-      'head',
-      'title',
-      'style',
-      'body',
-      'div',
-      'span',
-      'p',
-      'br',
-      'strong',
-      'img',
-      'h1',
-      'h2',
-      'h3',
-    ],
-    ALLOWED_ATTR: ['class', 'style', 'src', 'alt', 'height', 'width'],
-  })
-  if (signal.aborted) return
-  const policy = "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'"
-  const head =
-    '<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
-  const file = new Blob(['<!doctype html>', html.replace('<head>', head)], { type: 'text/html' })
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(file)
-  link.download = 'scan2ship-waybill-' + id + '.html'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-}
-
 export default function OrderReceipt({ id, download }: { id: number; download: boolean }) {
   const { currentUser } = useAuth()
   // Do not retain an order across account switches.
@@ -80,8 +41,12 @@ export default function OrderReceipt({ id, download }: { id: number; download: b
 function Receipt({ id, download }: { id: number; download: boolean }) {
   const [order, setOrder] = useState<Order>()
   const [error, setError] = useState('')
-  const [state, setState] = useState<'idle' | 'loading' | 'started' | 'failed'>('idle')
-  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<'idle' | 'loading' | 'started' | 'failed' | 'printed'>('idle')
+  const [action, setAction] = useState<PrintAction | null>(null)
+  const requestDownload = useCallback(() => {
+    setState('loading')
+    setAction({ kind: 'download', ids: [id], format: 'standard' })
+  }, [id])
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
@@ -90,29 +55,17 @@ function Receipt({ id, download }: { id: number; download: boolean }) {
       if (!res.ok) throw Error('Order unavailable')
       const data: Order = await res.json()
       if (data.id !== id) throw Error('Order unavailable')
-      if (!signal.aborted) setOrder(data)
+      if (!signal.aborted) {
+        setOrder(data)
+        if (download) requestDownload()
+      }
     }
     load().catch(() => {
       if (!signal.aborted)
         setError('Unable to open this order. Check that you signed in to the correct Scan2Ship account.')
     })
     return () => controller.abort()
-  }, [id])
-
-  useEffect(() => {
-    if (!order || (!download && !attempt)) return
-    const controller = new AbortController()
-    setState('loading')
-    downloadLabel(order.id, controller.signal).then(
-      () => {
-        if (!controller.signal.aborted) setState('started')
-      },
-      () => {
-        if (!controller.signal.aborted) setState('failed')
-      },
-    )
-    return () => controller.abort()
-  }, [order, download, attempt])
+  }, [id, download, requestDownload])
 
   const tracking = order?.tracking_id || order?.delhivery_waybill_number
   return (
@@ -157,17 +110,32 @@ function Receipt({ id, download }: { id: number; download: boolean }) {
             <button
               type="button"
               disabled={state === 'loading'}
-              onClick={() => setAttempt((n) => n + 1)}
+              onClick={requestDownload}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-3 font-medium text-white hover:bg-blue-800 disabled:opacity-60"
             >
               <Download size={18} /> {state === 'loading' ? 'Preparing waybill…' : 'Download waybill'}
             </button>
+            {action && (
+              <WaybillPrintDialog
+                action={action}
+                onDownload={(success) => {
+                  setState(success ? 'started' : 'failed')
+                  if (!success) setAction(null)
+                }}
+                onClose={(confirmed) => {
+                  setAction(null)
+                  setState(confirmed?.length ? 'printed' : 'idle')
+                }}
+              />
+            )}
             <p role="status" className="text-sm text-slate-600">
-              {state === 'failed'
-                ? 'Download failed. Please try again.'
-                : state === 'started'
-                  ? 'Download requested. If it did not start, tap Download waybill again.'
-                  : 'Open the downloaded HTML file to print or save as PDF.'}
+              {state === 'printed'
+                ? 'Print recorded.'
+                : state === 'failed'
+                  ? 'Download failed. Please try again.'
+                  : state === 'started'
+                    ? 'Download requested. If it did not start, tap Download waybill again.'
+                    : 'Open the downloaded HTML file to print or save as PDF.'}
             </p>
           </div>
         )}

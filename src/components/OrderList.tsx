@@ -9,11 +9,11 @@ import TrackingModal from './TrackingModal'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
 import ImageModal from './ImageModal'
 import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
+import { WaybillBadge, WaybillPrintDialog, type PrintAction } from './WaybillPrint'
+import { type PrintSummary, waybillFormats } from '@/lib/waybill-print'
 
-
-interface Order {
+interface Order extends PrintSummary {
   source?: string
-  id: number
   clientId: string
   name: string
   mobile: string
@@ -129,6 +129,8 @@ export default function OrderList() {
   const [editFormData, setEditFormData] = useState<Partial<Order>>({})
   const [searchTerm, setSearchTerm] = useState('')
   const source = useRef('')
+  const printFilter = useRef('')
+  const [printAction, setPrintAction] = useState<PrintAction | null>(null)
   const [selectedPickupLocation, setSelectedPickupLocation] = useState('')
   const [selectedCourierService, setSelectedCourierService] = useState('')
   const [selectedSubGroup, setSelectedSubGroup] = useState('')
@@ -270,7 +272,8 @@ export default function OrderList() {
 
         if (response.ok) {
           const data = await response.json();
-          setPrintMode(data.orderConfig?.printmode || 'standard');
+          const mode = data.orderConfig?.printmode
+          setPrintMode(Object.hasOwn(waybillFormats, mode) ? mode : 'standard')
         }
       } catch (error) {
         console.error('Error loading print settings:', error);
@@ -391,6 +394,8 @@ export default function OrderList() {
     }
     setCurrentPage(1)
     source.current=''
+    printFilter.current = ''
+    setSelectedOrders(new Set())
     fetchOrders(1, '', '', '', '', '', '', currentUser?.role === 'child_user' ? selectedSubGroup : '')
   }
 
@@ -433,6 +438,7 @@ export default function OrderList() {
       setTableLoading(true)
       setError(null) // Clear any previous errors
       const params = new URLSearchParams({
+        ...(printFilter.current ? { printStatus: printFilter.current } : {}),
         ...(source.current ? {source:source.current} : {}),
         page: page.toString(),
         limit: pageSize.toString()
@@ -528,7 +534,7 @@ export default function OrderList() {
       scrollPositionRef.current = tableContainerRef.current?.scrollTop || 0
       
       // Only show main loading on initial load, not on search/filter changes
-      if (page === 1 && !search && !fromDate && !toDate && !pickupLocation && !courierService) {
+      if (loading && page === 1 && !search && !fromDate && !toDate && !pickupLocation && !courierService) {
         setLoading(true)
       } else {
         // Show table loading for search/filter/pagination changes
@@ -536,6 +542,7 @@ export default function OrderList() {
       }
       setError(null) // Clear any previous errors
       const params = new URLSearchParams({
+        ...(printFilter.current ? { printStatus: printFilter.current } : {}),
         ...(source.current ? {source:source.current} : {}),
         page: page.toString(),
         limit: ordersPerPage.toString()
@@ -853,231 +860,15 @@ export default function OrderList() {
     }
   }
 
-  const downloadPackingSlip = async (orderId: number) => {
-    try {
-      // Get auth token from localStorage
-      const token = localStorage.getItem('authToken');
-      if (!token) {
-        throw new Error('Authentication token not found. Please log in again.');
-      }
-
-      const response = await fetch(`/api/orders/${orderId}/waybill`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      
-      if (response.ok) {
-        // Get HTML content
-        const htmlContent = await response.text()
-        
-        // Create a new window/tab with the HTML content
-        const newWindow = window.open('', '_blank')
-        if (newWindow) {
-          newWindow.document.write(htmlContent)
-          newWindow.document.close()
-          
-          // Focus the new window
-          newWindow.focus()
-          
-          console.log('✅ Packing slip opened in new tab. Use browser print function (Ctrl+P) to save as PDF.')
-        } else {
-          alert('Please allow popups to view the packing slip')
-        }
-      } else {
-        const error = await response.json()
-        alert(`Failed to download packing slip: ${error.error}`)
-      }
-    } catch (error) {
-      alert('Error downloading packing slip')
-      console.error('Error downloading packing slip:', error)
-    }
-  }
-
-  const downloadWaybill = async (orderId: number, isThermal: boolean = false, isA5: boolean = false, isR4: boolean = false) => {
-    try {
-      // Get auth token from localStorage
-      const token = localStorage.getItem('authToken');
-      if (!token) {
-        throw new Error('Authentication token not found. Please log in again.');
-      }
-
-      // Add print format parameters if needed
-      const url = new URL(`/api/orders/${orderId}/waybill`, window.location.origin)
-      if (isThermal) {
-        url.searchParams.set('thermal', 'true')
-      } else if (isA5) {
-        url.searchParams.set('a5', 'true')
-      } else if (isR4) {
-        url.searchParams.set('r4', 'true')
-      }
-
-      const response = await fetch(url.toString(), {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      
-      if (response.ok) {
-        // Get HTML content
-        const htmlContent = await response.text()
-        
-        // Create a new window/tab with the HTML content
-        const newWindow = window.open('', '_blank')
-        if (newWindow) {
-          newWindow.document.write(htmlContent)
-          newWindow.document.close()
-          
-          // Focus the new window
-          newWindow.focus()
-          
-          const labelType = isThermal ? 'thermal' : 'standard'
-          console.log(`✅ ${labelType} waybill opened in new tab. Use browser print function (Ctrl+P) to save as PDF.`)
-        } else {
-          alert('Please allow popups to view the waybill')
-        }
-      } else {
-        const error = await response.json()
-        alert(`Failed to download waybill: ${error.error}`)
-      }
-    } catch (error) {
-      alert('Error downloading waybill')
-      console.error('Error downloading waybill:', error)
-    }
-  }
-
-  const downloadBulkLabels = async () => {
-    if (selectedOrders.size === 0) return
-
-    try {
-      // Get all selected orders
-      const selectedOrderObjects = orders.filter(order => selectedOrders.has(order.id))
-
-      if (selectedOrderObjects.length === 0) {
-        alert('No orders found in selection')
-        return
-      }
-
-      console.log(`🚀 Starting bulk download for ${selectedOrderObjects.length} orders (print mode: ${printMode})`)
-
-      // Fetch all labels/waybills and combine them
-      const labelContents = []
-      
-      for (let i = 0; i < selectedOrderObjects.length; i++) {
-        const order = selectedOrderObjects[i]
-        console.log(`📥 Fetching ${i + 1}/${selectedOrderObjects.length} for order ${order.id} (${order.courier_service})`)
-        
-        try {
-          // Get auth token from localStorage
-          const token = localStorage.getItem('authToken');
-          if (!token) {
-            throw new Error('Authentication token not found. Please log in again.');
-          }
-
-          let endpoint = ''
-          let waybillNumber = ''
-
-          // Use universal waybill endpoint for all courier services
-          endpoint = `/api/orders/${order.id}/waybill`
-          
-          // Determine waybill number based on courier service
-          if (order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'delhivery' && order.delhivery_waybill_number) {
-            waybillNumber = order.delhivery_waybill_number
-          } else {
-            waybillNumber = order.tracking_id || order.reference_number || `ORDER-${order.id}`
-          }
-
-          // Add print format parameters if needed
-          const url = new URL(endpoint, window.location.origin)
-          if (printMode === 'thermal') {
-            url.searchParams.set('thermal', 'true')
-          } else if (printMode === 'a5') {
-            url.searchParams.set('a5', 'true')
-          } else if (printMode === 'r4') {
-            url.searchParams.set('r4', 'true')
-          }
-
-          const response = await fetch(url.toString(), {
-            headers: {
-              'Authorization': `Bearer ${token}`
-            }
-          })
-          
-          if (response.ok) {
-            const htmlContent = await response.text()
-            labelContents.push({
-              orderId: order.id,
-              waybill: waybillNumber,
-              htmlContent: htmlContent,
-              courier: order.courier_service
-            })
-            console.log(`✅ ${order.courier_service} ${i + 1}/${selectedOrderObjects.length} fetched successfully`)
-          } else {
-            const error = await response.json()
-            console.error(`❌ Failed to fetch ${order.courier_service} for order ${order.id}: ${error.error}`)
-          }
-        } catch (error) {
-          console.error(`❌ Error fetching ${order.courier_service} for order ${order.id}:`, error)
-        }
-      }
-
-      if (labelContents.length === 0) {
-        alert('No labels could be fetched. Please try again.')
-        return
-      }
-
-      // Create combined HTML content
-      const combinedHTML = await createCombinedLabelsHTML(labelContents, printMode === 'thermal', printMode === 'a5', printMode === 'r4')
-      
-      // Create a new window/tab with the combined HTML content
-      const newWindow = window.open('', '_blank')
-      if (newWindow) {
-        newWindow.document.write(combinedHTML)
-        newWindow.document.close()
-        
-        // Focus the new window
-        newWindow.focus()
-        
-        console.log('🎉 Bulk download completed!')
-        const labelType = printMode === 'thermal' ? 'thermal printer' : printMode === 'a5' ? 'A5 Label' : printMode === 'r4' ? '4R Label' : 'standard'
-        alert(`Bulk download completed! ${labelContents.length} ${labelType} label(s) opened in new tab. Use browser print function (Ctrl+P) to save as PDF.`)
-      } else {
-        alert('Please allow popups to view the combined labels')
-      }
-      
-    } catch (error) {
-      console.error('❌ Error in bulk download:', error)
-      alert('Error during bulk download. Please check the console for details.')
-    }
-  }
-
-  const createCombinedLabelsHTML = async (labelContents: Array<{orderId: number, waybill: string, htmlContent: string}>, isThermal: boolean = false, isA5: boolean = false, isR4: boolean = false) => {
-    try {
-      // Merge document bodies and styles, rather than nesting complete HTML documents.
-      // This preserves each format's page size and multiline product details.
-      const documents = labelContents.map(label => new DOMParser().parseFromString(label.htmlContent, 'text/html'))
-      const styles = [...new Set(documents.flatMap(doc => Array.from(doc.querySelectorAll('style')).map(style => style.textContent || '')))].join('\n')
-      const combinedHTML = `
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Bulk ${isThermal ? 'Thermal' : isA5 ? 'A5' : isR4 ? '4R' : 'Standard'} Waybills</title>
-    <style>${styles}
-        .bulk-label + .bulk-label { break-before: page; page-break-before: always; }
-    </style>
-</head>
-<body style="height:auto;max-height:none;margin:0;padding:0">
-    ${documents.map(doc => `<div class="bulk-label">${doc.body.innerHTML}</div>`).join('')}
-</body>
-</html>`
-
-      return combinedHTML
-      
-    } catch (error) {
-      console.error('Error creating combined HTML:', error)
-      throw error
-    }
+  const finishPrinting = (confirmed?: number[]) => {
+    setPrintAction(null)
+    if (!confirmed) return
+    const marked = new Set(confirmed)
+    setSelectedOrders(prev => new Set([...prev].filter(id => !marked.has(id))))
+    const removed = ['unprinted', 'updated'].includes(printFilter.current)
+      ? orders.filter(order => marked.has(order.id)).length : 0
+    const lastPage = Math.max(1, Math.ceil((totalOrders - removed) / ordersPerPage))
+    fetchOrders(Math.min(currentPage, lastPage), searchTerm, fromDate, toDate, selectedPickupLocation, selectedCourierService, selectedTrackingStatus, selectedSubGroup)
   }
 
   const exportOrders = async () => {
@@ -1100,6 +891,8 @@ export default function OrderList() {
         
         // Build query parameters for fetching all filtered orders
         const params = new URLSearchParams(source.current ? {source:source.current}: {})
+        if (printFilter.current) params.append('printStatus', printFilter.current)
+        if (selectedTrackingStatus) params.append('trackingStatus', selectedTrackingStatus)
         if (searchTerm) params.append('search', searchTerm)
         if (fromDate) params.append('fromDate', fromDate)
         if (toDate) params.append('toDate', toDate)
@@ -1327,7 +1120,7 @@ export default function OrderList() {
 
   // Checkbox functions
   const handleSelectAll = () => {
-    if (selectedOrders.size === orders.length) {
+    if (isAllSelected) {
       // If all are selected, unselect all
       setSelectedOrders(new Set())
     } else {
@@ -1347,8 +1140,9 @@ export default function OrderList() {
     setSelectedOrders(newSelected)
   }
 
-  const isAllSelected = orders.length > 0 && selectedOrders.size === orders.length
-  const isIndeterminate = selectedOrders.size > 0 && selectedOrders.size < orders.length
+  const selectedOnPage = orders.filter(order => selectedOrders.has(order.id)).map(order => order.id)
+  const isAllSelected = orders.length > 0 && selectedOnPage.length === orders.length
+  const isIndeterminate = selectedOnPage.length > 0 && !isAllSelected
 
   // Update header checkbox indeterminate state
   useEffect(() => {
@@ -1414,6 +1208,7 @@ export default function OrderList() {
             </td>
             <td className="px-6 py-4">
               <div className="text-sm">
+                <WaybillBadge order={order} onClick={() => setPrintAction({ kind: 'history', ids: [order.id], format: printMode })} />
                 <div className="font-medium text-gray-900">{order.name} {order.source==='whatsapp'&&<span className="text-xs text-emerald-700">WhatsApp</span>}</div>
                 <div className="text-gray-500">{order.mobile}</div>
                 <div className="text-gray-500">{order.city}, {order.state}</div>
@@ -1484,7 +1279,7 @@ export default function OrderList() {
               <div className="space-y-2">
                 {printMode === 'thermal' ? (
                   <button
-                    onClick={() => downloadWaybill(order.id, true)}
+                    onClick={() => setPrintAction({ kind: 'single', ids: [order.id], format: printMode })}
                     className="text-green-600 hover:text-green-800 text-xs font-medium flex items-center"
                   >
                     <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1494,7 +1289,7 @@ export default function OrderList() {
                   </button>
                 ) : printMode === 'a5' ? (
                   <button
-                    onClick={() => downloadWaybill(order.id, false, true)}
+                    onClick={() => setPrintAction({ kind: 'single', ids: [order.id], format: printMode })}
                     className="text-purple-600 hover:text-purple-800 text-xs font-medium flex items-center"
                   >
                     <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1504,7 +1299,7 @@ export default function OrderList() {
                   </button>
                 ) : printMode === 'r4' ? (
                   <button
-                    onClick={() => downloadWaybill(order.id, false, false, true)}
+                    onClick={() => setPrintAction({ kind: 'single', ids: [order.id], format: printMode })}
                     className="text-orange-600 hover:text-orange-800 text-xs font-medium flex items-center"
                   >
                     <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1514,7 +1309,7 @@ export default function OrderList() {
                   </button>
                 ) : (
                   <button
-                    onClick={() => downloadWaybill(order.id, false)}
+                    onClick={() => setPrintAction({ kind: 'single', ids: [order.id], format: printMode })}
                     className="text-blue-600 hover:text-blue-800 text-xs font-medium flex items-center"
                   >
                     <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1608,6 +1403,7 @@ export default function OrderList() {
     <div className="space-y-6">
       <h2 className="text-2xl font-semibold text-gray-800">Order List</h2>
       
+      {printAction && <WaybillPrintDialog action={printAction} onClose={finishPrinting} />}
       {/* Search Filter */}
       <div className="bg-white rounded-lg shadow p-6">
         <div className="space-y-6">
@@ -1722,6 +1518,24 @@ export default function OrderList() {
               </div>
             )}
 
+            <div>
+              <label htmlFor="printStatus" className="block text-sm font-medium text-gray-700 mb-2">
+                Waybill print status
+              </label>
+              <select id="printStatus" value={printFilter.current}
+                onChange={event => {
+                  printFilter.current = event.target.value
+                  setSelectedOrders(new Set())
+                  handlePageChange(1)
+                }}
+                className="w-full px-3 py-2.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-900">
+                <option value="">All waybills</option>
+                <option value="unprinted">Awaiting print</option>
+                <option value="printed">Printed</option>
+                <option value="updated">Updated — reprint required</option>
+              </select>
+            </div>
+
             {/* Tracking Status Filter */}
             <div className="lg:col-span-1">
               <label htmlFor="trackingStatus" className="block text-sm font-medium text-gray-700 mb-2">
@@ -1785,7 +1599,7 @@ export default function OrderList() {
         {/* Filter Actions */}
         <div className="mt-4 flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            {(searchTerm || fromDate || toDate || selectedPickupLocation || selectedCourierService || (selectedSubGroup && currentUser?.role !== 'child_user')) && (
+            {(printFilter.current || searchTerm || fromDate || toDate || selectedPickupLocation || selectedCourierService || (selectedSubGroup && currentUser?.role !== 'child_user')) && (
               <button
                 onClick={clearAllFilters}
                 className="px-4 py-2 text-sm bg-gray-600 text-white rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
@@ -1794,7 +1608,7 @@ export default function OrderList() {
               </button>
             )}
             {/* Export Orders Button - Only show when there are orders and filters are applied */}
-            {orders.length > 0 && (searchTerm || fromDate || toDate || selectedPickupLocation || selectedCourierService || (selectedSubGroup && currentUser?.role !== 'child_user')) && (
+            {orders.length > 0 && (printFilter.current || searchTerm || fromDate || toDate || selectedPickupLocation || selectedCourierService || (selectedSubGroup && currentUser?.role !== 'child_user')) && (
               <button
                 onClick={exportOrders}
                 className="px-4 py-2 text-sm bg-green-600 text-white rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center space-x-2"
@@ -1906,37 +1720,13 @@ export default function OrderList() {
               </span>
             </div>
             <div className="flex items-center space-x-3">
-              {printMode === 'thermal' ? (
-                <button
-                  onClick={() => downloadBulkLabels()}
-                  className="px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center"
-                >
-                  <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z" />
-                  </svg>
-                  Thermal Labels
-                </button>
-              ) : printMode === 'a5' ? (
-                <button
-                  onClick={() => downloadBulkLabels()}
-                  className="px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-md hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center"
-                >
-                  <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                  A5 Labels
-                </button>
-              ) : (
-                <button
-                  onClick={() => downloadBulkLabels()}
-                  className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center"
-                >
-                  <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                  Standard Labels
-                </button>
-              )}
+              <button
+                disabled={!selectedOnPage.length || tableLoading}
+                onClick={() => setPrintAction({ kind: 'bulk', ids: selectedOnPage, format: printMode })}
+                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:ring-2 focus:ring-blue-500"
+              >
+                {waybillFormats[printMode]} Labels{selectedOnPage.length !== selectedOrders.size && ` (${selectedOnPage.length} on this page)`}
+              </button>
               <button
                 onClick={() => setSelectedOrders(new Set())}
                 className="text-sm text-blue-600 hover:text-blue-800 underline"

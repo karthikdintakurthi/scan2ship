@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
+import { latestPrint } from '@/lib/waybill-print-query';
 import { deleteOrders } from './delete-orders';
 
 // Authentication handled by centralized middleware
@@ -251,6 +252,11 @@ export async function GET(request: NextRequest) {
       }
     }
     
+    const printStatus = searchParams.get('printStatus');
+    if (printStatus === 'printed') whereClause.waybillPrintCount = { gt: 0 };
+    if (printStatus === 'unprinted' || printStatus === 'updated') whereClause.waybillPrintCount = 0;
+    if (printStatus === 'updated') whereClause.waybillPrints = { some: {} };
+
     // Get orders with pagination
     const showWhatsApp = process.env.WA_ENABLED === 'true'
     if (showWhatsApp && searchParams.get('source') === 'whatsapp') {
@@ -263,6 +269,7 @@ export async function GET(request: NextRequest) {
       prisma.orders.findMany({
         where: whereClause,
         orderBy: { created_at: 'desc' },
+        include: { waybillPrints: latestPrint },
         skip,
         take: limit,
       }),

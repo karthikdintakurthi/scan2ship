@@ -261,7 +261,25 @@ model order_analytics {
   users           users?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+model waybill_prints {
+  id         Int      @id @default(autoincrement())
+  orderId    Int
+  revision   Int
+  batchId    String   @db.Uuid
+  format     String
+  userId     String
+  userName   String
+  printedAt  DateTime @default(now())
+  order      orders   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, batchId])
+  @@index([orderId, id(sort: Desc)])
+}
+
 model orders {
+  waybillRevision          Int                   @default(0)
+  waybillPrintCount        Int                   @default(0)
+  waybillPrints            waybill_prints[]
   id                       Int                   @id @default(autoincrement())
   clientId                 String
   name                     String

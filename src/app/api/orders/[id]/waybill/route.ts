@@ -504,6 +504,9 @@ export async function GET(
       status: 200,
       headers: {
         'Content-Type': 'text/html',
+        'Cache-Control': 'private, no-store',
+        'X-Waybill-Revision': String(order.waybillRevision),
+        'X-Waybill-Print-Count': String(order.waybillPrintCount),
         'Content-Disposition': `attachment; filename="${filename}"`
       }
     })
