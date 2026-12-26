@@ -24,7 +24,6 @@ async function run() {
     JWT_SECRET: randomUUID(),
     WA_ENABLED: 'true',
     WA_VERSION: 'v25.0',
-    WA_APP_ORIGIN: 'https://pilot.example.test',
     WA_SECRET: 'mock',
     WA_VERIFY: 'local',
     WA_TOKEN: 'mock',
@@ -444,10 +443,10 @@ async function run() {
   assert(reactions.every((x) => x.message_id === first))
   assert.equal(reactions.at(-1)?.emoji, '✅')
   const firstOrder = await prisma.orders.findFirstOrThrow({ where: { clientId } })
-  const linkUrl = 'https://pilot.example.test/view-orders/' + firstOrder.id
+  const receiptLinks = /View order:|Download waybill:|https?:\/\/|\/view-orders\/|download=waybill/i
   assert(success.text.includes('✅ *Order #' + firstOrder.id + ' created*'))
-  assert(success.text.includes('View order: ' + linkUrl + '\n'))
-  assert(success.text.includes('Download waybill: ' + linkUrl + '?download=waybill'))
+  assert.match(success.text, /Courier: /)
+  assert.doesNotMatch(success.text, receiptLinks)
   const orderRoute = await import('../src/app/api/orders/[id]/route')
   const labelRoute = await import('../src/app/api/orders/[id]/waybill/route')
   const orderParams = { params: Promise.resolve({ id: String(firstOrder.id) }) }
@@ -461,7 +460,7 @@ async function run() {
       assert.match(await allowed.text(), /Priya/)
     }
   }
-  console.log('PASS original-address feedback, authenticated receipt and tenant-scoped waybill')
+  console.log('PASS original-address feedback, link-free receipt and tenant-scoped waybill')
   assert.equal(await orders(), 1)
   assert.equal(await count(), 2)
   assert.equal(ai, 1)
@@ -569,7 +568,7 @@ async function run() {
   rejectReaction = false
   rejectQuote = false
   assert.equal(manual.quote, undefined)
-  assert.match(manual.text, /Download waybill/)
+  assert.doesNotMatch(manual.text, receiptLinks)
   console.log('PASS reaction and quote failures leave manual booking and receipt intact')
   assert.match(manual.text, /Tracking pending/)
   assert.equal(await orders(), 5)
@@ -678,7 +677,8 @@ async function run() {
         const message = await tx.whatsapp_messages.findUniqueOrThrow({ where: { key: 'out:' + key } })
         const receipt = open<{ feedback: string; text: string }>(message.payload)
         assert.equal(receipt.feedback, status)
-        assert.equal(receipt.text.includes('/view-orders/'), status === 'COMPLETED')
+        assert.equal(receipt.text.includes('✅ *Order #'), status === 'COMPLETED')
+        assert.doesNotMatch(receipt.text, receiptLinks)
         throw rollback
       }),
       (error: unknown) => error === rollback,
@@ -737,6 +737,7 @@ async function run() {
   assert.equal(await orders(), beforeRules)
   const receipt = await say('Blue & gold saree, 2 pieces', followUp.id)
   assert.match(receipt.text, /Reference: 00123456/)
+  assert.doesNotMatch(receipt.text, receiptLinks)
   assert.equal(receipt.quote, ask.quote)
   const savedOrder = await prisma.orders.findFirstOrThrow({ where: { clientId, mobile: fields.mobile } })
   assert.equal(savedOrder.reference_number, '00123456-' + fields.mobile)

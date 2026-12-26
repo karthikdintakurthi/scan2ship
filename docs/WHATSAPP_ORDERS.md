@@ -63,7 +63,7 @@ The bot quotes the original address in request replies and updates its [WhatsApp
 
 Reactions are best effort and use the same verified sender and 24-hour window as replies. A failed reaction does not trigger rebooking. Use the written receipt or STATUS to confirm the result. For an unconfirmed booking, check with support before trying again.
 
-View order opens `/view-orders/{id}`. Download waybill adds `?download=waybill` and requests the existing printable HTML waybill after login. Both links use the normal order access checks and contain no credentials. If automatic downloads are blocked, tap Download waybill on the order page. Only a confirmed AWB indicates that a tracking number has been assigned.
+WhatsApp confirmations include the order ID, any supplied reference, courier and AWB or tracking status. To view the order or download its waybill, sign in to Scan2Ship and open View Orders.
 
 ## Vercel deployment checklist
 
@@ -85,7 +85,6 @@ View order opens `/view-orders/{id}`. Download waybill adds `?download=waybill` 
 | WA_VERIFY | Random callback verification token. Generate privately and enter the same value in Meta. |
 | WA_TOKEN | Temporary test access token, then a dedicated system-user token for production |
 | WA_VAULT | Independent 32-byte encryption key encoded as 64 hex characters. Generate privately with openssl rand -hex 32 and keep a recovery copy. |
-| WA_APP_ORIGIN | Optional trusted HTTPS origin for order and waybill links. Defaults to https://app.scan2ship.in in production. Use the local app origin during development, e.g. http://localhost:3001. |
 | WA_SUPPORT | Monitored support contact or link used in HELP and exception messages |
 | OPENAI_API_KEY, WA_MODEL | Existing OpenAI integration, optional model override. Default gpt-4o-mini. |
 | DATABASE_URL, ENCRYPTION_KEY | Shared deployment database and existing application key for carrier credentials |

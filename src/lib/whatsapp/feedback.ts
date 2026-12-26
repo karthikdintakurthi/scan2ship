@@ -34,42 +34,17 @@ export async function react(c: Context, messageId: string | null, status: string
   }
 }
 
-export function orderLinks(orderId: number) {
-  // Never construct links from an inbound message or request Host header.
-  const fallback =
-    process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://app.scan2ship.in'
-  let origin = fallback
-  try {
-    const url = new URL(process.env.WA_APP_ORIGIN || fallback)
-    if (
-      url.protocol === 'https:' ||
-      (process.env.NODE_ENV !== 'production' &&
-        url.protocol === 'http:' &&
-        ['localhost', '127.0.0.1'].includes(url.hostname))
-    )
-      origin = url.origin
-  } catch {
-    // A configuration typo must not prevent settlement of a booked order.
-  }
-  const view = origin + '/view-orders/' + orderId
-  return { view, download: view + '?download=waybill' }
-}
-
 export function orderCreated(
   orderId: number,
   awb: string | null | undefined,
   courier: string,
   reference?: string,
 ) {
-  const links = orderLinks(orderId)
   return [
     '✅ *Order #' + orderId + ' created*',
     ...(reference ? ['Reference: ' + reference] : []),
     'Courier: ' + courier,
     awb ? 'AWB ' + awb : 'Tracking pending. No AWB assigned yet.',
-    '',
-    'View order: ' + links.view,
-    'Download waybill: ' + links.download,
   ].join('\n')
 }
 
