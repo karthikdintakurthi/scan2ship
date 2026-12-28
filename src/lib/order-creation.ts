@@ -265,6 +265,8 @@ export async function createClientOrder(
       skipTracking: orderData.skip_tracking === true,
       customReference: orderData.reference_number?.trim() || undefined,
       production: orderData.dtdcProduction,
+      finishOnly: orderData.finishOnly === true || orderData.recoveryWaybill !== undefined,
+      recoveryWaybill: typeof orderData.recoveryWaybill === 'string' ? orderData.recoveryWaybill.trim() : undefined,
     },
   )
   if (replay) {

@@ -9,8 +9,11 @@ import { getPickupLocationConfig } from '@/lib/pickup-location-config'
 import { getCourierServiceByValue, validateCourierServiceRestrictions } from '@/lib/courier-service-config'
 import { getOrderConfig, validateOrderData } from '@/lib/order-config'
 import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
+import type { BookingRecovery, CompletedSubmission } from '@/lib/booking-error'
 
 
+
+type Attempt = { key: string; body: string }
 
 interface AddressFormData {
   customer_name: string
@@ -85,12 +88,18 @@ export default function OrderForm() {
     product_details: '',
     skip_tracking: false
   })
-  const submission = useRef('')
+  const [previousOrder, setPreviousOrder] = useState<(CompletedSubmission & Attempt) | null>(null)
+  const lastAttempt = useRef<Attempt | null>(null)
+  const [recovery, setRecovery] = useState<(BookingRecovery & Attempt & { message: string }) | null>(null)
+  const [waybill, setWaybill] = useState('')
   const submitting = useRef(false)
   const storageKey = 'order-submission:' + currentClient?.id + ':' + currentUser?.id
 
   function clearSubmission() {
-    submission.current = ''
+    setPreviousOrder(null)
+    setRecovery(null)
+    setWaybill('')
+    lastAttempt.current = null
     sessionStorage.removeItem(storageKey)
   }
   const isDtdcApi = formData.courier_service === 'dtdc_api'
@@ -239,7 +248,7 @@ export default function OrderForm() {
   // Auto-refresh configuration every 5 minutes to ensure data is current
   useEffect(() => {
     const interval = setInterval(() => {
-      if (configLoaded) {
+      if (configLoaded && !sessionStorage.getItem(storageKey)) {
         console.log('🔄 [ORDER_FORM] Auto-refreshing configuration...');
                     // Reload configuration
             const reloadConfig = async () => {
@@ -248,7 +257,9 @@ export default function OrderForm() {
                   getOrderFormConfig(),
                   getOrderConfig()
                 ]);
-            
+                // A submission may have started while the settings were loading.
+                if (sessionStorage.getItem(storageKey)) return
+
                           setOrderConfig(formConfig);
               setClientOrderConfig(clientConfig);
               
@@ -281,7 +292,7 @@ export default function OrderForm() {
     }, 5 * 60 * 1000); // 5 minutes
 
     return () => clearInterval(interval);
-  }, [configLoaded]);
+  }, [configLoaded, storageKey]);
 
   // Generate random 6-digit alphanumeric order number with mobile
   const generateOrderNumber = useCallback((mobileNumber: string) => {
@@ -914,6 +925,7 @@ export default function OrderForm() {
 
     setIsProcessing(true)
     setError('')
+    setSuccess('')
     setCurrentStep('creating')
 
     try {
@@ -988,27 +1000,69 @@ export default function OrderForm() {
         throw new Error('Authentication token not found. Please log in again.');
       }
 
-      // Keep the same key through a lost response or tab reload. No address data is stored.
-      submission.current ||= sessionStorage.getItem(storageKey) || crypto.randomUUID()
-      sessionStorage.setItem(storageKey, submission.current)
+      const body = JSON.stringify(orderData)
+      let key = sessionStorage.getItem(storageKey) || crypto.randomUUID()
+      if (recovery && recovery.key !== key) throw new Error('The active submission changed. Check View Orders.')
+      // Only a completed order and the exact draft the server compared can authorize this prompt.
+      // If the user restored the original details, the original key will replay that order.
+      if (previousOrder?.key === key && previousOrder.body === body) {
+        if (!window.confirm(
+          `Order ${previousOrder.reference} already exists. Create a separate order with the current details? This will use credits and may book another shipment.`
+        )) {
+          setCurrentStep('idle')
+          return
+        }
+        key = previousOrder.nextKey
+      }
+      // Persist only the key before sending, so a lost response or reload is safe to retry.
+      sessionStorage.setItem(storageKey, key)
+      setPreviousOrder(null)
+      const earlier = lastAttempt.current
+      if (!recovery) lastAttempt.current = { key, body }
       const response = await fetch('/api/orders', {
         method: 'POST',
         headers: {
-          'Idempotency-Key': submission.current,
+          'Idempotency-Key': key,
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(orderData),
+        body: recovery ? JSON.stringify({
+          ...JSON.parse(recovery.body), finishOnly: true,
+          recoveryWaybill: recovery.action === 'verify-delhivery' ? waybill.trim() : undefined
+        }) : body,
       })
 
       const result = await response.json()
       
       if (!response.ok) {
+        if (!recovery && result.recovery) {
+          const original = result.recovery.originalRequired ? earlier : lastAttempt.current
+          lastAttempt.current = original
+          if (original?.key === key) {
+            setRecovery({ ...result.recovery, ...original, message: result.error })
+            setCurrentStep('idle')
+            return
+          }
+        }
+        if (response.status === 409 && result.completedSubmission?.nextKey) {
+          setPreviousOrder({ ...result.completedSubmission, key, body })
+          setCurrentStep('idle')
+          return
+        }
         throw new Error(result.error || result.details || 'Failed to create order')
       }
       
       if (result.success) {
         setCurrentStep('completed')
+        if (recovery && recovery.body !== body) {
+          // Keep the key so the next submission compares the edited draft with the recovered order.
+          setRecovery(null)
+          setWaybill('')
+          setSuccess(`Saved original order ${result.order.referenceNumber}. Your edits are still in the form.`)
+          refreshCredits()
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+          return
+        }
         clearSubmission()
         setSuccess(isDtdcApi
           ? `DTDC booked · AWB ${result.order.trackingId} · Order ${result.order.referenceNumber}`
@@ -1160,7 +1214,9 @@ export default function OrderForm() {
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-lg p-6">
+    <div className="bg-white rounded-lg shadow-lg p-6" onChangeCapture={() => {
+      if (previousOrder) setPreviousOrder(null)
+    }}>
       {/* Common Pickup Location Section */}
       <div className="mb-8 p-6 bg-blue-50 border border-blue-200 rounded-lg">
         <h3 className="text-xl font-semibold text-blue-800 mb-4">
@@ -1787,7 +1843,40 @@ export default function OrderForm() {
           </div>
 
           {/* Success/Error Messages */}
-          
+          {previousOrder && (
+            <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-950">
+              <p className="font-semibold">
+                Order {previousOrder.reference} already exists with different details.
+                {previousOrder.trackingId && ` Tracking number ${previousOrder.trackingId}.`}
+              </p>
+              <p>
+                Your entries are still here. Check{' '}
+                <a href="/view-orders" target="_blank" rel="noopener noreferrer" className="font-medium underline">View Orders</a>
+                {' '}before continuing. Only create a separate order if this is another shipment.
+              </p>
+            </div>
+          )}
+
+          {recovery && (
+            <div role="alert" className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-950">
+              <p className="font-semibold">{recovery.message}</p>
+              {recovery.action === 'verify-delhivery' && (
+                <label className="block">
+                  Check the reference in Delhivery. If the shipment exists, enter its waybill number.
+                  <input
+                    aria-label="Existing Delhivery waybill"
+                    value={waybill}
+                    onChange={event => setWaybill(event.target.value)}
+                    inputMode="numeric"
+                    required
+                    className="mt-2 block w-full max-w-sm rounded-md border border-amber-400 bg-white px-3 py-2"
+                  />
+                </label>
+              )}
+              <p>Saving uses the original details and won’t book another shipment. If you can’t verify it, contact support.</p>
+            </div>
+          )}
+
           {error && (
             <div className="p-4 bg-red-50 border border-red-200 rounded-md">
               <div className="flex items-start">
@@ -1798,7 +1887,7 @@ export default function OrderForm() {
           )}
 
           {/* Form Actions */}
-          <div className="flex justify-end space-x-4 mt-8">
+          <div className="flex flex-wrap justify-end gap-4 mt-8">
 
 
             <button
@@ -1821,10 +1910,11 @@ export default function OrderForm() {
               {isProcessing ? (
                 <>
                   <span className="inline-block animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></span>
-                  Creating Order...
+                  {recovery ? 'Checking Booking...' : 'Creating Order...'}
                 </>
               ) : (
-                'Create Order'
+                recovery ? (recovery.action === 'finish' ? 'Finish Saving Order' : 'Verify and Save Order') :
+                  previousOrder ? 'Create Separate Order' : 'Create Order'
               )}
             </button>
           </div>

@@ -57,6 +57,37 @@ beforeEach(() => {
 })
 afterEach(() => jest.restoreAllMocks())
 
+it.each([{ finishOnly: true }, { recoveryWaybill: '1234567890' }])('cannot start a new booking from recovery %j', async recovery => {
+  const response = await POST(request({ ...validOrder, courier_service: 'delhivery', ...recovery }))
+  expect(response.status).toBe(409)
+  expect(db.shipment_bookings.create).not.toHaveBeenCalled()
+  expect(db.client_credits.updateMany).not.toHaveBeenCalled()
+  expect(delhiveryService.createOrder).not.toHaveBeenCalled()
+})
+
+it('offers a separate order only for an accessible completed submission', async () => {
+  const claim = { orderId: 42, fingerprint: 'earlier-details', status: 'completed' }
+  const order = { reference_number: 'REF42', tracking_id: 'AWB42', address: 'Previous address' }
+  db.shipment_bookings.findUnique.mockResolvedValueOnce(claim)
+  db.orders.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(order)
+  const response = await POST(request({ ...validOrder, product_details: 'Changed' }))
+  expect(response.status).toBe(409)
+  expect((await response.json()).completedSubmission).toEqual({
+    reference: 'REF42', trackingId: 'AWB42', nextKey: expect.any(String)
+  })
+  expect(db.orders.findFirst).toHaveBeenLastCalledWith({ where: { id: 42, clientId: 'tenant-a', created_by: 'user-a' } })
+  for (const existing of [null, { ...order, delhivery_api_status: 'unconfirmed' }]) {
+    db.shipment_bookings.findUnique.mockResolvedValueOnce(claim)
+    db.orders.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(existing)
+    const blocked = await POST(request({ ...validOrder }))
+    expect(blocked.status).toBe(409)
+    expect((await blocked.json()).completedSubmission).toBeUndefined()
+  }
+  expect(db.orders.create).not.toHaveBeenCalled()
+  expect(db.client_credits.updateMany).not.toHaveBeenCalled()
+  expect(delhiveryService.createOrder).not.toHaveBeenCalled()
+})
+
 it('stores optional details on order creation and rejects invalid text before creating', async () => {
   expect((await POST(request({ ...validOrder, product_details: ' SKU-1\r\nSKU-2 ' }))).status).toBe(200)
   expect(db.orders.create.mock.calls[0][0].data.product_details).toBe('SKU-1\nSKU-2')

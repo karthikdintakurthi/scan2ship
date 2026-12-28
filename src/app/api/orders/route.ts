@@ -40,7 +40,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(data, {status})
   } catch (error) {
     if (error instanceof BookingError) {
-      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+      return NextResponse.json({
+        success: false, error: error.message,
+        completedSubmission: error.completedSubmission, recovery: error.recovery
+      }, { status: error.status });
     }
     console.error('❌ [API_ORDERS_POST] Error creating order:', error);
     return NextResponse.json(

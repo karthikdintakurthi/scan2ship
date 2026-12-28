@@ -281,6 +281,27 @@ export class DelhiveryService {
     }
   }
 
+  // A missing tracking result never establishes that it is safe to rebook.
+  async verifyWaybill(clientId: string, pickup: string, reference: string, awb: string, name: string, pin: string) {
+    if (!/^[0-9]{8,24}$/.test(awb) || !/^[a-zA-Z0-9._ -]+$/.test(reference)) return false
+    const { getDelhiveryApiKey } = await import('./pickup-location-config')
+    const key = await getDelhiveryApiKey(pickup, clientId)
+    if (!key) return false
+    const params = new URLSearchParams({ waybill: '', ref_ids: reference })
+    const response = await fetch(`${this.baseUrl}/api/v1/packages/json/?${params}`, {
+      headers: { Authorization: `Token ${key.trim()}`, Accept: 'application/json' },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000)
+    })
+    if (!response.ok) return false
+    const data = await response.json()
+    if (data?.success === false || data?.Error || data?.error ||
+        !Array.isArray(data?.ShipmentData) || data.ShipmentData.length !== 1) return false
+    const shipment = data.ShipmentData[0]?.Shipment
+    return shipment?.ReferenceNo === reference && String(shipment.AWB) === awb &&
+      shipment.Status?.Status === 'Manifested' && String(shipment.Consignee?.PinCode) === pin &&
+      typeof shipment.Consignee?.Name === 'string' && shipment.Consignee.Name.trim().toLowerCase() === name.trim().toLowerCase()
+  }
+
   async getOrderStatus(waybill: string, pickupLocation: string, clientId: string): Promise<any> {
     try {
       // Get API key from pickup location configuration
