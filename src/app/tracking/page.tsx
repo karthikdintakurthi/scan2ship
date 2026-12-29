@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import TrackingModal from '@/components/TrackingModal'
+import { isDtdcCourier } from '@/lib/dtdc/courier'
 
 interface Order {
   id: number
@@ -44,6 +46,7 @@ export default function TrackingPage() {
   const [trackingData, setTrackingData] = useState<TrackingResponse['data'] | null>(null)
   const [selectedClientId, setSelectedClientId] = useState<string>('')
   const [showClientSelection, setShowClientSelection] = useState(false)
+  const [trackedOrder, setTrackedOrder] = useState<Order | null>(null)
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -56,6 +59,7 @@ export default function TrackingPage() {
     setLoading(true)
     setError('')
     setTrackingData(null)
+    setTrackedOrder(null)
     setSelectedClientId('')
     setShowClientSelection(false)
 
@@ -349,6 +353,14 @@ export default function TrackingPage() {
                                   >
                                     {order.tracking_id}
                                   </a>
+                                ) : isDtdcCourier(order.courier_service) && order.tracking_id.trim() ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setTrackedOrder(order)}
+                                    className="font-mono bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200 transition-colors"
+                                  >
+                                    {order.tracking_id}
+                                  </button>
                                 ) : (
                                   <span className="font-mono bg-gray-100 px-2 py-1 rounded">
                                     {order.tracking_id}
@@ -357,21 +369,10 @@ export default function TrackingPage() {
                               </div>
                             )}
 
-                            {/* Tracking Links for DTDC and India Post */}
-                            {order.tracking_id && (
+                            {order.tracking_id && !isDtdcCourier(order.courier_service) && (
                               <div className="flex items-center gap-2 text-sm text-gray-600">
                                 <span className="text-lg">🔗</span>
                                 <span className="font-medium">Track:</span>
-                                {order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'dtdc' && (
-                                  <a
-                                    href="https://www.dtdc.in/trace.asp"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-blue-600 hover:text-blue-800 underline text-xs"
-                                  >
-                                    DTDC →
-                                  </a>
-                                )}
                                 {order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'india_post' && (
                                   <a
                                     href="https://www.indiapost.gov.in/"
@@ -405,16 +406,17 @@ export default function TrackingPage() {
                                 <span>📦</span>
                                 Track on Delhivery
                               </a>
-                            ) : (order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'dtdc') ? (
-                              <a
-                                href="https://www.dtdc.in/trace.asp"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg text-sm font-medium hover:bg-blue-100 transition-colors cursor-pointer"
-                              >
-                                <span>📦</span>
-                                Track on DTDC
-                              </a>
+                            ) : isDtdcCourier(order.courier_service) ? (
+                              order.tracking_id.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTrackedOrder(order)}
+                                  className="inline-flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg text-sm font-medium hover:bg-blue-100 transition-colors"
+                                >
+                                  <span aria-hidden="true">📦</span>
+                                  Track Shipment
+                                </button>
+                              )
                             ) : (order.courier_service && typeof order.courier_service === 'string' && order.courier_service.toLowerCase() === 'india_post') ? (
                               <a
                                 href="https://www.indiapost.gov.in/"
@@ -440,6 +442,17 @@ export default function TrackingPage() {
               </div>
             )}
           </div>
+        )}
+
+        {trackedOrder?.tracking_id && trackingData && (
+          <TrackingModal
+            isOpen
+            onClose={() => setTrackedOrder(null)}
+            orderId={trackedOrder.id}
+            courierService={trackedOrder.courier_service}
+            waybillNumber={trackedOrder.tracking_id.trim()}
+            publicMobile={trackingData.mobile}
+          />
         )}
 
         {/* No Results */}

@@ -6,7 +6,7 @@ import { X, Package, MapPin, Clock, CheckCircle, AlertCircle, Truck } from 'luci
 
 interface TrackingEvent {
   status: string
-  status_description: string
+  status_description?: string
   location: string
   timestamp: string
   remarks?: string
@@ -14,13 +14,11 @@ interface TrackingEvent {
 
 interface TrackingData {
   waybill: string
-  status: string
-  status_description: string
   origin: string
   destination: string
   current_location: string
   current_status: string
-  current_status_description: string
+  current_status_description?: string
   pickup_date: string
   delivered_date?: string
   expected_delivery_date?: string
@@ -33,63 +31,94 @@ interface TrackingModalProps {
   waybillNumber: string
   courierService: string
   orderId: number
+  publicMobile?: string
 }
 
-export default function TrackingModal({ isOpen, onClose, waybillNumber, courierService, orderId }: TrackingModalProps) {
+export default function TrackingModal({ isOpen, onClose, waybillNumber, courierService, orderId, publicMobile }: TrackingModalProps) {
   const isDtdc = isDtdcCourier(courierService)
   const supported = isDtdc || courierService.toLowerCase() === 'delhivery'
   const [trackingData, setTrackingData] = useState<TrackingData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  const publicDtdc = isDtdc && publicMobile !== undefined
+  const fallbackUrl = `https://www.dtdc.com/track-your-shipment/?awb=${encodeURIComponent(waybillNumber)}`
 
   useEffect(() => {
     if (!isOpen || !waybillNumber || !supported) return
-    // Cancel the pending request when the modal is closed or the order changes.
     const controller = new AbortController()
-    const timer = setTimeout(() => fetchTrackingData(controller.signal), 0)
+    const { signal } = controller
+
+    async function fetchTrackingData() {
+      setTrackingData(null)
+      setLoading(true)
+      setError(null)
+
+      try {
+        if (publicDtdc) {
+          const response = await fetch('/api/tracking/dtdc/public', {
+            method: 'POST', signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId, mobile: publicMobile, awb: waybillNumber })
+          })
+          if (signal.aborted) return
+          if (response.status === 400 || response.status === 404) {
+            setError('Shipment details have changed. Please search for your orders again.')
+            return
+          }
+          const result = await response.json()
+          if (signal.aborted) return
+          if (response.ok && result.success && result.data?.waybill === waybillNumber) {
+            setTrackingData(result.data)
+            return
+          }
+          throw new Error('Live tracking unavailable')
+        }
+
+        const token = localStorage.getItem('authToken')
+        if (!token) {
+          setError('Authentication token not found. Please log in again.')
+          return
+        }
+
+        const endpoint = isDtdc
+          ? '/api/tracking/dtdc?orderId=' + orderId
+          : `/api/tracking/delhivery?waybill=${encodeURIComponent(waybillNumber)}`
+        const response = await fetch(endpoint, {
+          signal,
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          }
+        })
+        const result = await response.json()
+        if (signal.aborted) return
+        if (response.ok && result.success) {
+          setTrackingData(result.data)
+        } else {
+          setError(result.error || 'Failed to fetch tracking data')
+        }
+      } catch (err) {
+        if (signal.aborted) return
+        if (publicDtdc) {
+          // A same-tab redirect works even after an async check with popup blocking enabled.
+          setError('Continue on DTDC to track this shipment.')
+          window.location.assign(fallbackUrl)
+          return
+        }
+        setError('Network error while fetching tracking data')
+        console.error('Tracking fetch error:', err)
+      } finally {
+        if (!signal.aborted) setLoading(false)
+      }
+    }
+
+    const timer = setTimeout(fetchTrackingData, 0)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [isOpen, waybillNumber, courierService, orderId])
-
-  const fetchTrackingData = async (signal?: AbortSignal) => {
-    setTrackingData(null)
-    setLoading(true)
-    setError(null)
-    
-    try {
-      const token = localStorage.getItem('authToken')
-      if (!token) {
-        setError('Authentication token not found. Please log in again.')
-        return
-      }
-
-      const endpoint = isDtdc
-        ? '/api/tracking/dtdc?orderId=' + orderId
-        : `/api/tracking/delhivery?waybill=${encodeURIComponent(waybillNumber)}`
-      const response = await fetch(endpoint, {
-        signal,
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      })
-      const result = await response.json()
-      
-      if (response.ok && result.success) {
-        setTrackingData(result.data)
-      } else {
-        setError(result.error || 'Failed to fetch tracking data')
-      }
-    } catch (err) {
-      if (signal?.aborted) return
-      setError('Network error while fetching tracking data')
-      console.error('Tracking fetch error:', err)
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }
+  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, publicDtdc, fallbackUrl, refresh])
 
   const getStatusIcon = (status: string) => {
     const statusLower = status.toLowerCase()
@@ -128,8 +157,8 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden">
+    <div role="dialog" aria-label="Package tracking" className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="flex flex-col bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200">
           <div className="flex items-center space-x-3">
@@ -141,6 +170,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
           </div>
           <button
             onClick={onClose}
+            aria-label="Close tracking"
             className="text-gray-400 hover:text-gray-600 transition-colors"
           >
             <X className="w-6 h-6" />
@@ -148,7 +178,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
         </div>
 
         {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)]">
+        <div className="min-h-0 p-6 overflow-y-auto">
           {loading && (
             <div className="flex items-center justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -163,11 +193,16 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
                 <span className="text-red-700">{error}</span>
               </div>
               <button
-                onClick={() => fetchTrackingData()}
+                onClick={() => setRefresh(value => value + 1)}
                 className="mt-3 text-sm text-red-600 hover:text-red-800 underline"
               >
                 Try again
               </button>
+              {publicDtdc && (
+                <a href={fallbackUrl} rel="noreferrer" className="ml-4 text-sm text-blue-700 underline">
+                  Track on DTDC
+                </a>
+              )}
             </div>
           )}
 
@@ -181,7 +216,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
                     {trackingData.current_status}
                   </div>
                 </div>
-                <p className="text-gray-700 mb-2">{trackingData.current_status_description}</p>
+                {trackingData.current_status_description && <p className="text-gray-700 mb-2">{trackingData.current_status_description}</p>}
                 <div className="flex items-center text-sm text-gray-600">
                   <MapPin className="w-4 h-4 mr-1" />
                   <span>{trackingData.current_location}</span>
@@ -231,7 +266,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
                           <p className="text-sm font-medium text-gray-900">{event.status}</p>
                           <p className="text-xs text-gray-500">{formatDate(event.timestamp)}</p>
                         </div>
-                        <p className="text-sm text-gray-600 mt-1">{event.status_description}</p>
+                        {event.status_description && <p className="text-sm text-gray-600 mt-1">{event.status_description}</p>}
                         <div className="flex items-center text-xs text-gray-500 mt-1">
                           <MapPin className="w-3 h-3 mr-1" />
                           <span>{event.location}</span>
@@ -268,7 +303,7 @@ export default function TrackingModal({ isOpen, onClose, waybillNumber, courierS
           </button>
           {supported && (
             <button
-              onClick={() => fetchTrackingData()}
+              onClick={() => setRefresh(value => value + 1)}
               disabled={loading}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
             >

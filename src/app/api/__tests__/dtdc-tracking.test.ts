@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import { GET } from '@/app/api/tracking/dtdc/route'
+import { POST as publicTracking } from '@/app/api/tracking/dtdc/public/route'
 import { PATCH, GET as getSettings } from '@/app/api/admin/dtdc/route'
 import { prisma } from '@/lib/prisma'
 import { authorizeUser, authorizeSuperAdmin } from '@/lib/auth-middleware'
@@ -174,4 +175,82 @@ it('never falls back to another account when the linked booking mismatches', asy
   expect((await GET(request)).status).toBe(409)
   expect(db.dtdc_accounts.findFirst).not.toHaveBeenCalled()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+describe('public DTDC tracking', () => {
+  const lookup = (patch = {}) => publicTracking({
+    headers: new Headers(),
+    json: async () => ({ orderId: 42, awb: 'ABC123', mobile: '9876543210', ...patch })
+  } as NextRequest)
+
+  beforeEach(() => {
+    db.orders.findUnique.mockResolvedValue({ ...order, clientId: 'merchant' })
+  })
+
+  it.each(['dtdc', 'DTDC_COD', 'dtdc_plus', 'dtdc_api', ' DTDC Express '])(
+    'tracks %s with the stored merchant, pickup and AWB only', async courier_service => {
+      db.orders.findUnique.mockResolvedValue({ ...order, clientId: 'merchant', courier_service })
+      const response = await lookup({ clientId: 'another', pickup: 'another' })
+      expect(await response.json()).toMatchObject({ success: true, data: { current_status: 'Delivered' } })
+      expect(authorizeUser).not.toHaveBeenCalled()
+      expect(db.orders.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 42, OR: [{ mobile: '9876543210' }, { reseller_mobile: '9876543210' }] }
+      }))
+      expect(db.dtdc_accounts.findFirst).toHaveBeenCalledWith({
+        where: { clientId: 'merchant', pickup: 'shop', enabled: true }
+      })
+    }
+  )
+
+  it('uses the linked booking and omits private carrier fields from the timeline', async () => {
+    db.dtdc_bookings.findUnique.mockResolvedValue({ awb: 'ABC123', account: account(false) })
+    jest.mocked(fetch).mockResolvedValueOnce({
+      ok: true, status: 200, json: async () => ({
+        status: 'SUCCESS', statusFlag: true,
+        trackHeader: { strShipmentNo: 'ABC123', strStatus: 'In Transit', strRemarks: 'private' },
+        trackDetails: [{ strAction: 'Picked up', strOrigin: 'Pune', sTrRemarks: 'private' }]
+      })
+    } as Response)
+    const result = await (await lookup()).json()
+    expect(db.dtdc_accounts.findFirst).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('dtdcstagingapi.dtdc.com/'),
+      expect.objectContaining({ headers: expect.objectContaining({ 'x-access-token': 'test-token' }) }))
+    expect(result.data.tracking_events).toEqual([{ status: 'Picked up', location: 'Pune', timestamp: '' }])
+    expect(JSON.stringify(result)).not.toMatch(/private|test-token|booking-key|credentials/)
+  })
+
+  it.each([{ mobile: '' }, { orderId: 0 }, { awb: '  ' }])('rejects malformed requests %j', async patch => {
+    expect((await lookup(patch)).status).toBe(400)
+    expect(db.orders.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each([null, { ...order, courier_service: 'delhivery' }, { ...order, tracking_id: 'OTHER' }])(
+    'rejects missing or mismatched orders before checking accounts', async record => {
+      db.orders.findUnique.mockResolvedValue(record)
+      expect((await lookup()).status).toBe(404)
+      expect(db.dtdc_bookings.findUnique).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it('falls back without a carrier call for missing accounts and booking-only credentials', async () => {
+    const live = account(true)
+    db.dtdc_accounts.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      ...live, credentials: sealCredentials(live, { apiKey: 'booking-key', trackingToken: '' })
+    })
+    for (let i = 0; i < 2; i++) {
+      expect(await (await lookup()).json()).toEqual({ success: false, fallback: true })
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('falls back without exposing carrier or configuration errors', async () => {
+    jest.mocked(fetch)
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockRejectedValueOnce(new Error('private error'))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ statusFlag: false }) } as Response)
+    for (let i = 0; i < 3; i++) {
+      expect(await (await lookup()).json()).toEqual({ success: false, fallback: true })
+    }
+  })
 })

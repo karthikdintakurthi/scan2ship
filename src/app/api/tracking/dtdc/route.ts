@@ -4,7 +4,8 @@ import { applySecurityMiddleware } from '@/lib/security-middleware'
 import { orderAccessWhere } from '@/lib/order-access'
 import { prisma } from '@/lib/prisma'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
-import { trackDtdc, TrackingError } from '@/lib/dtdc/tracking'
+import { trackDtdcOrder } from '@/lib/dtdc/order-tracking'
+import { TrackingError } from '@/lib/dtdc/tracking'
 
 export async function GET(request: NextRequest) {
   const blocked = await applySecurityMiddleware(request, new NextResponse(), {
@@ -29,24 +30,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'DTDC order with a tracking number not found.' }, { status: 404 })
     }
 
-    // A linked booking keeps its original environment even when new bookings switch.
-    // Manual slips have no booking, so resolve the active account for this pickup.
-    const clientId = auth.user.clientId
-    const pickup = order.pickup_location
-    const booking = await prisma.dtdc_bookings.findUnique({
-      where: { orderId: id, account: { clientId } },
-      select: { awb: true, account: true }
-    })
-    if (booking && (booking.awb !== awb || booking.account.pickup !== pickup)) {
-      return NextResponse.json({ error: 'The tracking number or pickup differs from the DTDC booking.' }, { status: 409 })
-    }
-    const account = booking?.account ?? await prisma.dtdc_accounts.findFirst({
-      where: { clientId, pickup, enabled: true }
-    })
-    if (!account) {
-      return NextResponse.json({ error: 'Ask a super admin to enable DTDC tracking for this pickup location.' }, { status: 422 })
-    }
-    const data = await trackDtdc(account, awb)
+    const data = await trackDtdcOrder(id, auth.user.clientId, order.pickup_location, awb)
     return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return NextResponse.json({
