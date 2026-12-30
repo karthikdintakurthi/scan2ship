@@ -774,7 +774,19 @@ model whatsapp_messages {
 }
 
 // Application-wide customer notifications, independent of WhatsApp order intake.
+model whatsapp_template_receipts {
+  id        String   @id
+  kind      String?
+  state     String
+  reason    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([createdAt])
+}
+
 model fast2sms_settings {
+  provider   String   @default("fast2sms")
   id         Int      @id @default(1)
   credential String?  @db.Text
   enabled    Boolean  @default(false)
@@ -795,6 +807,7 @@ model fast2sms_notifications {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @default(now()) @updatedAt
 
+  @@index([requestId])
   @@index([state, dueAt])
   @@index([createdAt])
 }

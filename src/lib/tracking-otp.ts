@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { sendMetaTemplate, templateConfig } from './whatsapp/customer-templates'
+import { acceptTemplate } from './whatsapp/template-receipts'
 import { openKey } from '@/lib/fast2sms/credentials'
 import { messageId as shipmentTemplate, sendTemplate } from '@/lib/fast2sms/template'
 import { trackingCookie, sessionSeconds, codeSeconds, cooldown, maxAttempts } from './tracking-otp-config'
@@ -38,7 +40,7 @@ export class SendLimit extends Error {
   }
 }
 
-// Reserve the paid send before calling Fast2SMS. Concurrent Vercel invocations
+// Reserve the paid send before calling the provider. Concurrent Vercel invocations
 // share these atomic counters. A denied request rolls back all its increments.
 async function reserveSend(mobileHash: string, ip: string) {
   const limits = [
@@ -70,8 +72,29 @@ async function reserveSend(mobileHash: string, ip: string) {
   })
 }
 
-export async function requestTrackingCode(mobile: string, ip: string) {
-  const mobileHash = digest('mobile', mobile)
+async function otpSender(mobile: string) {
+  const provider = process.env.TRACKING_OTP_PROVIDER?.trim() || 'fast2sms'
+  if (provider === 'meta') {
+    if (!templateConfig('otp')) throw Error('Tracking OTP template unavailable')
+    return async (code: string) => {
+      const result = await sendMetaTemplate({ kind: 'otp', mobile, code })
+      if (result.state !== 'accepted' || !result.requestId) {
+        // Rejections have no Meta ID. Count them without recording the recipient or code.
+        await prisma.whatsapp_template_receipts.create({
+          data: {
+            id: 'attempt:' + randomUUID(),
+            kind: 'otp',
+            state: result.state === 'unknown' ? 'unknown' : 'rejected',
+            reason: result.reason,
+          },
+        })
+        throw Error('Tracking OTP delivery unavailable')
+      }
+      const receipt = await acceptTemplate(prisma, result.requestId, 'otp')
+      if (receipt.state === 'failed') throw Error('Tracking OTP delivery failed')
+    }
+  }
+  if (provider !== 'fast2sms') throw Error('Unknown OTP provider')
   const template = process.env.TRACKING_OTP_MESSAGE_ID?.trim()
   if (!template || !/^[1-9]\d{0,9}$/.test(template) || template === shipmentTemplate)
     throw Error('Tracking OTP template unavailable')
@@ -82,6 +105,15 @@ export async function requestTrackingCode(mobile: string, ip: string) {
   })
   if (!settings?.credential) throw Error('Tracking provider unavailable')
   const key = openKey(settings.credential)
+  return async (code: string) => {
+    const result = await sendTemplate(key, { message_id: template, numbers: mobile, variables_values: code })
+    if (result.state !== 'accepted') throw Error('Tracking OTP delivery unavailable')
+  }
+}
+
+export async function requestTrackingCode(mobile: string, ip: string) {
+  const mobileHash = digest('mobile', mobile)
+  const send = await otpSender(mobile)
   await reserveSend(mobileHash, ip)
   const now = new Date()
   await prisma.tracking_otp.deleteMany({
@@ -96,8 +128,7 @@ export async function requestTrackingCode(mobile: string, ip: string) {
     expiresAt: new Date(now.getTime() + codeSeconds * 1000),
   }
   // No order lookup before verification. Responses never disclose order existence.
-  const result = await sendTemplate(key, { message_id: template, numbers: mobile, variables_values: code })
-  if (result.state !== 'accepted') throw Error('Tracking OTP delivery unavailable')
+  await send(code)
   // Only an accepted resend replaces a code. Never revoke a verified browser on an unauthenticated send.
   await prisma.tracking_otp.upsert({ where: { mobileHash }, create: { mobileHash, ...data }, update: data })
   return { challenge, retryAfter: cooldown, expiresIn: codeSeconds }

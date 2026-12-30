@@ -25,6 +25,9 @@ const button =
   'inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50'
 const colors: Record<string, string> = {
   accepted: 'bg-emerald-50 text-emerald-800',
+  failed: 'bg-red-50 text-red-800',
+  delivered: 'bg-emerald-50 text-emerald-800',
+  read: 'bg-emerald-50 text-emerald-800',
   rejected: 'bg-red-50 text-red-800',
   unknown: 'bg-amber-50 text-amber-800',
   queued: 'bg-blue-50 text-blue-800',
@@ -102,13 +105,14 @@ function AlertHistory() {
         <ArrowLeft size={16} /> Back to tracking settings
       </Link>
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold text-gray-900">Fast2SMS alert history</h1>
+        <h1 className="text-2xl font-semibold text-gray-900">WhatsApp alert history</h1>
         <button className={button} disabled={!data && !error} onClick={() => setCursors([])}>
           <RefreshCw size={15} /> Refresh
         </button>
       </header>
       <p className="text-sm text-gray-600">
-        Accepted means Fast2SMS received the request. Check delivery in Fast2SMS.
+        Accepted means the provider received the request. Meta delivery updates appear here.
+        Check Fast2SMS delivery in its delivery report.
       </p>
       <form
         aria-label="Filter alerts"
@@ -228,7 +232,9 @@ function AlertHistory() {
                       </span>
                     </td>
                     <td className="min-w-48 break-all px-5 py-3">
-                      {alert.requestId || alert.reason?.replaceAll('_', ' ') || '—'}
+                      {alert.reason && <div>{alert.reason.replaceAll('_', ' ')}</div>}
+                      {alert.requestId && <div className="font-mono text-xs">{alert.requestId}</div>}
+                      {!alert.reason && !alert.requestId && '—'}
                     </td>
                   </tr>
                 ))}

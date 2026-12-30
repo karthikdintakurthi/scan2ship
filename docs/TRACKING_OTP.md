@@ -6,6 +6,8 @@ Setting the server flag to `true` requires verification for **all customers and 
 
 ## Before enabling
 
+For `TRACKING_OTP_PROVIDER=meta`, follow [Direct Meta notifications](DIRECT_META_NOTIFICATIONS.md). The following setup applies to the default provider, `fast2sms`.
+
 1. Apply migration `20261226180000_tracking_whatsapp_otp` and regenerate Prisma Client. It adds a table for challenges and verification sessions. Leave the feature off while preparing the environment.
 2. Confirm the intended Fast2SMS sender can deliver the approved English `otp` authentication template with a Copy code button. Check sender eligibility, display name status and balance. In Fast2SMS, find the numeric `message_id` in the template's sample code. The [template API](https://www.fast2sms.com/help/whatsapp-api-send-template/) receives the six-digit code as the single variable.
 3. Check the encrypted Fast2SMS key under **Master admin → System Settings → WhatsApp tracking alerts**. OTP uses this shared key and the existing `ENCRYPTION_KEY`. Leave the alert switch as it is. Changing the key affects both features.

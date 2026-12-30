@@ -1,10 +1,11 @@
 import { timingSafeEqual } from 'node:crypto'
 import { configured, ingest, validSignature } from '@/lib/whatsapp/meta'
+import { notificationRoute } from '@/lib/whatsapp/customer-templates'
 import { notifyWorker } from '@/lib/whatsapp/queue'
 
 export async function GET(req: Request) {
   // Meta can verify ownership before messaging is enabled. POST still requires
-  // the feature flag, complete credentials and a signed request.
+  // a configured route and valid signature, even for delivery receipts.
   const token = process.env.WA_VERIFY
   if (!token?.trim()) return new Response(null, { status: 503 })
   const p = new URL(req.url).searchParams
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (!configured()) return new Response(null, { status: 503 })
+  if (!configured() && !notificationRoute()) return new Response(null, { status: 503 })
   const limit = 3 * 1024 * 1024
   const reader = req.body?.getReader()
   if (!reader) return new Response(null, { status: 400 })

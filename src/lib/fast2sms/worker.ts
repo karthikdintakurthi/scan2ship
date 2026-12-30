@@ -1,10 +1,12 @@
 import { prisma } from '@/lib/prisma'
+import { sendMetaTemplate } from '@/lib/whatsapp/customer-templates'
+import { acceptTemplate } from '@/lib/whatsapp/template-receipts'
 import { openKey } from './credentials'
 import { sendTracking, trackingMessage, type Result } from './template'
 
 type Job = { orderId: number; clientId: string; generation: string; attempts: number }
 
-// Persist "sending" before contacting Fast2SMS. A second cron cannot claim this row.
+// Persist "sending" before contacting the provider. A second cron cannot claim this row.
 // Do not hold a database transaction open while waiting for the provider.
 async function claim() {
   const rows = await prisma.$queryRaw<Job[]>`
@@ -59,9 +61,13 @@ async function dispatch(job: Job): Promise<Result> {
   if (!message) return { state: 'skipped', reason: 'invalid_shipment' }
   const config = await prisma.fast2sms_settings.findFirst({
     where: { id: 1, enabled: true, generation },
-    select: { credential: true },
+    select: { credential: true, provider: true },
   })
-  if (!config?.credential) return { state: 'skipped', reason: 'disabled' }
+  if (config?.provider === 'meta') {
+    // trackingMessage has already normalized the customer number and removed pipes from labels.
+    return sendMetaTemplate({ kind: 'shipment', mobile: message.numbers, fields: message.variables_values.split('|') })
+  }
+  if (config?.provider !== 'fast2sms' || !config.credential) return { state: 'skipped', reason: 'disabled' }
   return sendTracking(openKey(config.credential), message)
 }
 
@@ -75,8 +81,17 @@ async function processOne() {
     result = { state: 'unknown', reason: 'worker_error' }
   }
   if (result.state === 'queued' && job.attempts >= 3) result.state = 'rejected'
+  const where = { orderId: job.orderId, state: 'sending', attempts: job.attempts }
+  const requestId = result.requestId
+  if (result.state === 'accepted' && requestId?.startsWith('meta:')) {
+    await prisma.$transaction(async tx => {
+      const receipt = await acceptTemplate(tx, requestId, 'shipment')
+      await tx.fast2sms_notifications.updateMany({ where, data: { requestId, ...receipt } })
+    })
+    return true
+  }
   await prisma.fast2sms_notifications.updateMany({
-    where: { orderId: job.orderId, state: 'sending', attempts: job.attempts },
+    where,
     data: {
       state: result.state,
       reason: result.reason ?? null,
@@ -88,6 +103,10 @@ async function processOne() {
 }
 
 export async function processTrackingNotifications() {
+  // The OTP and alert senders share receipt retention even when alerts are paused.
+  await prisma.whatsapp_template_receipts.deleteMany({
+    where: { createdAt: { lt: new Date(Date.now() - 30 * 86400000) } },
+  })
   // A crash after acceptance is indistinguishable from a lost response. Require review instead of resending.
   await prisma.fast2sms_notifications.updateMany({
     where: { state: 'sending', updatedAt: { lt: new Date(Date.now() - 180000) } },

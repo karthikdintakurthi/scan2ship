@@ -159,3 +159,32 @@ test('rejects a reversed date range and invalid order ID before requesting more 
   expect(screen.getByRole('alert')).toHaveTextContent('valid order ID')
   expect(authenticatedGet).toHaveBeenCalledTimes(1)
 })
+
+test('master can choose a configured Meta template without a Fast2SMS key and review OTP failures', async () => {
+  mockUser.role = 'master_admin'
+  const meta = {
+    configured: false,
+    enabled: false,
+    provider: 'fast2sms',
+    metaTemplate: 'tracking_alert',
+    otpProvider: 'meta',
+    otpStats: [{ state: 'failed', reason: 'meta_131026', count: 1 }],
+  }
+  jest.mocked(authenticatedGet).mockImplementation(async (url) =>
+    url === route ? response(meta) : response({ data: [], configs: [], configByCategory: {} }),
+  )
+  jest.mocked(authenticatedPost).mockResolvedValueOnce(response({ ...meta, provider: 'meta', enabled: true }))
+  render(<SystemSettingsPage />)
+  const select = await screen.findByLabelText(/Shipment alert provider/)
+  expect(screen.getByText(/failed 1 · meta 131026/)).toBeInTheDocument()
+  fireEvent.change(select, { target: { value: 'meta' } })
+  expect(screen.queryByLabelText('Fast2SMS API key')).toBeNull()
+  expect(screen.getByText(/Meta · tracking_alert/)).toBeInTheDocument()
+  const enable = screen.getByRole('button', { name: 'Enable for all clients' })
+  expect(enable).toBeDisabled()
+  fireEvent.click(screen.getByRole('checkbox', { name: /permission to send/ }))
+  fireEvent.click(enable)
+  expect(authenticatedPost).toHaveBeenCalledWith(route, { action: 'enable', provider: 'meta', confirmed: true })
+  await screen.findByRole('button', { name: 'Disable alerts' })
+  expect(select).toBeDisabled()
+})

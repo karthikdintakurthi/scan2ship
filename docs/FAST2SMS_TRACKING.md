@@ -1,5 +1,7 @@
 # Customer tracking notifications
 
+This guide covers Fast2SMS, the default provider. For the direct Meta option, see [Direct Meta notifications](DIRECT_META_NOTIFICATIONS.md).
+
 For customer verification on the tracking page, see [WhatsApp tracking OTP](TRACKING_OTP.md). The two features have independent switches.
 
 Fast2SMS sends the approved WhatsApp utility template **tracking** (message ID **57381**) to the customer on the order. The customer must have a valid Indian mobile number. The reseller's number and the staff member who submitted the order are never used as fallback destinations.

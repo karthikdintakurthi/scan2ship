@@ -56,6 +56,7 @@
     "whatsapp:worker": "tsx scripts/whatsapp-worker.ts",
     "test:whatsapp": "tsx scripts/whatsapp-test.ts",
     "test:tracking-otp": "tsx scripts/tracking-otp-test.ts",
+    "test:meta-notifications": "tsx scripts/meta-notifications-test.ts",
     "test:fast2sms": "tsx scripts/fast2sms-test.ts"
   },
   "dependencies": {

@@ -4,6 +4,8 @@ import { authorizeUser, PermissionLevel, UserRole } from '@/lib/auth-middleware'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 import { prisma } from '@/lib/prisma'
 import { parseAlertFilters, validOrderId } from '@/lib/fast2sms/history'
+import { templateConfig } from '@/lib/whatsapp/customer-templates'
+import { trackingOtpEnabled } from '@/lib/tracking-otp-config'
 import { openKey, sealKey } from '@/lib/fast2sms/credentials'
 
 const json = (body: object, status = 200) =>
@@ -12,10 +14,25 @@ const json = (body: object, status = 200) =>
 async function summary() {
   const settings = await prisma.fast2sms_settings.findUnique({
     where: { id: 1 },
-    select: { enabled: true, credential: true },
+    select: { enabled: true, credential: true, provider: true },
   })
-  // Older open settings tabs still read recent.length. Never fetch history here.
-  return json({ configured: !!settings?.credential, enabled: !!settings?.enabled, recent: [] })
+  const meta = templateConfig('shipment')
+  const otpProvider = process.env.TRACKING_OTP_PROVIDER?.trim() || 'fast2sms'
+  const validProvider = otpProvider === 'fast2sms' || (otpProvider === 'meta' && templateConfig('otp'))
+  const otpStats = await prisma.whatsapp_template_receipts.groupBy({
+    by: ['state', 'reason'],
+    where: { kind: 'otp', createdAt: { gte: new Date(Date.now() - 86400000) } },
+    _count: true,
+  })
+  return json({
+    configured: !!settings?.credential,
+    enabled: !!settings?.enabled,
+    provider: settings?.provider ?? 'fast2sms',
+    metaTemplate: meta?.name ?? null,
+    otpProvider: trackingOtpEnabled() ? (validProvider ? otpProvider : 'invalid') : 'off',
+    otpStats: otpStats.map(({ state, reason, _count }) => ({ state, reason, count: _count })),
+    recent: [], // Compatibility with older settings tabs.
+  })
 }
 
 async function alerts(req: NextRequest) {
@@ -83,19 +100,31 @@ async function handle(req: NextRequest) {
       if (body.confirmed !== true) return json({ error: 'Confirm customer consent before enabling.' }, 400)
       if ((process.env.CRON_SECRET?.length || 0) < 16)
         return json({ error: 'Configure CRON_SECRET before enabling.' }, 503)
+      const provider = body.provider ?? 'fast2sms'
+      if (provider !== 'meta' && provider !== 'fast2sms') return json({ error: 'Invalid provider.' }, 400)
+      if (provider === 'meta' && !templateConfig('shipment'))
+        return json({ error: 'Configure the Meta notification sender and shipment template first.' }, 503)
       const saved = await prisma.fast2sms_settings.findUnique({ where: { id: 1 } })
-      if (!saved?.credential) return json({ error: 'Save an API key first.' }, 400)
-      openKey(saved.credential)
+      if (saved?.enabled && saved.provider !== provider)
+        return json({ error: 'Pause alerts before switching providers.' }, 409)
+      if (provider === 'fast2sms') {
+        if (!saved?.credential) return json({ error: 'Save an API key first.' }, 400)
+        openKey(saved.credential)
+      }
       // Prisma db push creates tables but cannot install the assignment trigger.
       const [trigger] = await prisma.$queryRaw<{ installed: boolean }[]>`
         SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.orders'::regclass
           AND tgname = 'fast2sms_first_tracking' AND tgenabled IN ('O', 'A')) AS installed
       `
       if (!trigger.installed) return json({ error: 'Install the Fast2SMS tracking migration first.' }, 503)
-      const result = await prisma.fast2sms_settings.updateMany({
-        where: { id: 1, generation: saved.generation, updatedAt: saved.updatedAt },
-        data: { enabled: true },
-      })
+      const result = saved
+        ? await prisma.fast2sms_settings.updateMany({
+            where: { id: 1, generation: saved.generation, updatedAt: saved.updatedAt },
+            data: { enabled: true, provider, ...(!saved.enabled && { generation: randomUUID() }) },
+          })
+        : await prisma.fast2sms_settings.createMany({
+            data: [{ id: 1, enabled: true, provider, generation: randomUUID() }], skipDuplicates: true,
+          })
       if (!result.count) return json({ error: 'Settings changed. Refresh and try again.' }, 409)
     } else if (body?.action === 'disable' || body?.action === 'removeKey') {
       // Rotate the generation so work from before a pause cannot be sent after reactivation.
@@ -111,7 +140,7 @@ async function handle(req: NextRequest) {
     return await summary()
   } catch {
     return json(
-      { error: 'Unable to access Fast2SMS settings. Check the migration and server encryption key.' },
+      { error: 'Unable to access tracking alert settings. Check the migration and provider configuration.' },
       503,
     )
   }

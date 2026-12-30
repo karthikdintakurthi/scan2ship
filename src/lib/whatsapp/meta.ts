@@ -7,6 +7,8 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
+import { notificationRoute } from './customer-templates'
+import { recordTemplateStatus, type TemplateStatus } from './template-receipts'
 import type { Prisma } from '@prisma/client'
 
 export function enabled() {
@@ -92,7 +94,7 @@ type Event = {
       value: {
         metadata?: { phone_number_id: string }
         messages?: Incoming[]
-        statuses?: { id: string; status: string }[]
+        statuses?: TemplateStatus[]
       }
     }[]
   }[]
@@ -209,11 +211,21 @@ async function receive(m: Incoming) {
 export async function ingest(event: Event) {
   if (event?.object !== 'whatsapp_business_account') return false
   let queued = false
+  const customer = notificationRoute()
+  const orders = configured()
   for (const entry of event.entry || []) {
-    if (entry.id !== process.env.WA_WABA_ID) continue
     for (const change of entry.changes || []) {
       const v = change.value
-      if (change.field !== 'messages' || v?.metadata?.phone_number_id !== process.env.WA_PHONE_ID) continue
+      if (change.field !== 'messages') continue
+      const phone = v?.metadata?.phone_number_id
+      if (customer && entry.id === customer.account && phone === customer.phone) {
+        // The customer number is outbound only. Never forward incoming OTPs to the order parser.
+        for (const status of v.statuses || []) await recordTemplateStatus(status)
+        continue
+      }
+      // Preserve retries for order events if an enabled order deployment is missing credentials.
+      if (!orders && enabled()) throw Error('WhatsApp order configuration unavailable')
+      if (!orders || entry.id !== process.env.WA_WABA_ID || phone !== process.env.WA_PHONE_ID) continue
       for (const m of v.messages || []) {
         if (await receive(m)) queued = true
       }
