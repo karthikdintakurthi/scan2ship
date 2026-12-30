@@ -252,7 +252,7 @@ function generateUniversalWaybillHTML(order: any, barcodeDataURL: string, courie
         </div>
         ` : ''}
         
-        ${productDetailsHtml(order.product_details)}
+        ${productDetailsHtml(order.product_details, 'wide')}
 
         <div class="reference" style="text-align: left; font-size: 20px; font-weight: 900;">
             <strong>Ref. No:</strong> ${order.reference_number || 'N/A'}

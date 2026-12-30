@@ -28,7 +28,21 @@ describe.each([
   ['thermal', createThermalLabelData, generateThermalLabelHTML, generateBulkThermalLabels],
   ['A5', createA5LabelData, generateA5LabelHTML, generateBulkA5Labels],
   ['4R', createR4LabelData, generateR4LabelHTML, generateBulkR4Labels]
-] as const)('%s product details printing', (_format, createData, generate, generateBulk) => {
+] as const)('%s product details printing', (format, createData, generate, generateBulk) => {
+  it('emphasizes products in single and bulk labels without reserving space for blank details', () => {
+    const data = createData({ ...order, product_details: 'Blue shirt x 2' }, {})
+    for (const html of [generate(data), generateBulk([data, createData(order, {})])]) {
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      const sections = doc.querySelectorAll<HTMLElement>('.product-details')
+      expect(sections).toHaveLength(1)
+      const [heading, items] = sections[0].querySelectorAll('div')
+      expect(heading.style.fontSize).toBe(format === 'A5' ? '16px' : '14px')
+      expect(items.style.fontSize).toBe(format === 'A5' ? '18px' : '16px')
+      expect(items.style.fontWeight).toBe('700')
+      expect(items.style.overflowWrap).toBe('anywhere')
+    }
+  })
+
   it('renders all lines as plain text in both individual and bulk waybills', () => {
     const details = 'SKU-1 x2\n<script>alert("sku")</script> & SKU-2'
     const data = createData({ ...order, product_details: details }, {})

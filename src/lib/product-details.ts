@@ -13,14 +13,16 @@ export function normalizeProductDetails(value: unknown): string | null | undefin
 }
 
 /** Plain user text must never become markup in downloadable waybill HTML. */
-export function productDetailsHtml(value?: string | null): string {
+export function productDetailsHtml(value?: string | null, layout: 'compact' | 'wide' = 'compact'): string {
   if (!value?.trim()) return ''
+  // Keep the larger text readable on 80 mm and 4R stock without adding extra padding.
+  const fontSize = layout === 'wide' ? 18 : 16
   const escaped = value.replace(/[&<>"']/g, char => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[char]!))
-  return `<section class="product-details" style="margin:2mm 0;padding:2mm;border:1px solid #000;color:#000;break-inside:auto;page-break-inside:auto;text-align:left;flex-shrink:0">
-    <div style="font-weight:700;font-size:12px;line-height:1.3;break-after:avoid">Product Details</div>
-    <div style="white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:12px;line-height:1.4;orphans:2;widows:2">${escaped}</div>
+  return `<section class="product-details" style="margin:2mm 0;padding:1.5mm 2mm;border:2px solid #000;color:#000;break-inside:auto;page-break-inside:auto;text-align:left;flex-shrink:0">
+    <div style="font-weight:700;font-size:${fontSize - 2}px;text-transform:uppercase;line-height:1.25;margin-bottom:0.5mm;break-after:avoid">Product Details</div>
+    <div style="white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:${fontSize}px;font-weight:700;line-height:1.25;orphans:2;widows:2">${escaped}</div>
   </section>`
 }
 

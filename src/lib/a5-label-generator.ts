@@ -284,7 +284,7 @@ export function generateA5LabelHTML(data: A5LabelData): string {
         </div>
         ` : ''}
         
-        ${productDetailsHtml(data.productDetails)}
+        ${productDetailsHtml(data.productDetails, 'wide')}
 
         <!-- Reference Section -->
         ${data.referenceNumber ? `
@@ -626,7 +626,7 @@ export function generateBulkA5Labels(labelDataArray: A5LabelData[]): string {
             </div>
             ` : ''}
             
-            ${productDetailsHtml(data.productDetails)}
+            ${productDetailsHtml(data.productDetails, 'wide')}
 
         <!-- Reference Section -->
             ${data.referenceNumber ? `
