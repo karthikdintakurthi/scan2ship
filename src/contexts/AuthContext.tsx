@@ -60,6 +60,8 @@ interface ClientCredits {
   updatedAt: Date;
 }
 
+type LoginResult = { success: boolean; error?: string; retryAfter?: number; scope?: 'account' | 'network' };
+
 interface AuthContextType {
   // Authentication state
   isAuthenticated: boolean;
@@ -74,7 +76,7 @@ interface AuthContextType {
   creditBalance: ClientCredits | null;
   
   // Authentication methods
-  login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => void;
   registerClient: (clientData: any) => Promise<{ success: boolean; error?: string }>;
   registerUser: (userData: any) => Promise<{ success: boolean; error?: string }>;
@@ -105,7 +107,7 @@ export function useAuth() {
         currentClient: null,
         currentSession: null,
         creditBalance: null,
-        login: async () => ({ success: false, error: 'SSR not supported' }),
+        login: async (): Promise<LoginResult> => ({ success: false, error: 'SSR not supported' }),
         logout: () => {},
         registerClient: async () => ({ success: false, error: 'SSR not supported' }),
         registerUser: async () => ({ success: false, error: 'SSR not supported' }),
@@ -192,7 +194,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
   };
 
-  const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
+  const login = async (email: string, password: string): Promise<LoginResult> => {
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
@@ -201,6 +203,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
         },
         body: JSON.stringify({ email, password }),
       });
+
+      if (response.status === 429) {
+        const details = await response.json().catch(() => null);
+        const seconds = Number(response.headers.get('Retry-After') || details?.retryAfter);
+        return {
+          success: false,
+          scope: details?.scope === 'account' ? 'account' : 'network',
+          retryAfter: Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 60,
+        };
+      }
 
       const data = await response.json();
 
