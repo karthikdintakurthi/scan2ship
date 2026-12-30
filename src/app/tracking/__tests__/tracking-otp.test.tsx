@@ -39,9 +39,11 @@ function response(data: object, status = 200) {
 async function requestCode() {
   const user = userEvent.setup()
   render(<TrackingPage />)
+  expect(screen.getByRole('status')).toHaveTextContent('WhatsApp OTP required for tracking')
+  expect(screen.queryByText('OTP sent on WhatsApp')).toBeNull()
   expect(screen.queryByText('Test Shop')).toBeNull()
   await user.type(screen.getByLabelText('Mobile Number'), '+91 90000 00001')
-  await user.click(screen.getByRole('button', { name: 'Send code on WhatsApp' }))
+  await user.click(screen.getByRole('button', { name: 'Send OTP on WhatsApp' }))
   expect(fetch).toHaveBeenCalledWith(
     '/api/tracking/otp',
     expect.objectContaining({ body: JSON.stringify({ mobile, action: 'send' }) }),
@@ -57,6 +59,9 @@ it('only requests orders after verification and asks again if the session expire
   response({ code: 'OTP_REQUIRED' }, 401)
   const user = await requestCode()
   const input = await screen.findByLabelText('WhatsApp verification code')
+  expect(screen.getByRole('status')).toHaveTextContent('OTP sent on WhatsApp')
+  expect(screen.getByRole('status')).toHaveTextContent('+91 9000000001')
+  expect(screen.getByRole('status')).toHaveTextContent('within 5 minutes')
   expect(input).toHaveAttribute('autocomplete', 'one-time-code')
   expect(screen.getByText(/Resend in/)).toBeDisabled()
   await user.type(input, '123456')
@@ -81,7 +86,7 @@ it('only requests orders after verification and asks again if the session expire
     expect.objectContaining({ body: JSON.stringify({ mobile, view: 'orders' }) }),
   )
   await user.click(screen.getByText(/Older shipments/))
-  expect(await screen.findByText('Send code on WhatsApp')).toBeInTheDocument()
+  expect(await screen.findByText('Send OTP on WhatsApp')).toBeInTheDocument()
   expect(screen.queryByText('TEST123')).toBeNull()
   expect(screen.getByRole('alert')).toHaveTextContent(/Verify your mobile/)
 })
@@ -97,7 +102,7 @@ it('clears the shipment and asks for a new code if verification expires during l
   await user.type(await screen.findByLabelText('WhatsApp verification code'), '123456')
   await user.click(screen.getByText('Verify and track orders'))
   await user.click(await screen.findByRole('button', { name: 'Track Shipment' }))
-  expect(await screen.findByText('Send code on WhatsApp')).toBeInTheDocument()
+  expect(await screen.findByText('Send OTP on WhatsApp')).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByText('TEST123')).toBeNull()
   expect(screen.getByRole('alert')).toHaveTextContent('Verification expired')
@@ -108,6 +113,7 @@ it('shows a delivery failure without performing an unverified search', async () 
   await requestCode()
   expect(await screen.findByRole('alert')).toHaveTextContent('Verification unavailable')
   expect(fetch).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('OTP sent on WhatsApp')).toBeNull()
   expect(screen.queryByLabelText('WhatsApp verification code')).toBeNull()
 })
 

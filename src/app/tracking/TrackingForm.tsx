@@ -133,11 +133,11 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
             </div>
           </div>
           <h2 className="text-2xl font-semibold text-gray-800 mb-2">Track Your Orders</h2>
-          <p className="text-gray-600">
-            {requireOtp
-              ? 'Verify the customer or reseller mobile number to see your shipments.'
-              : 'Enter the customer or reseller mobile number to find your shipments.'}
-          </p>
+          {!requireOtp && (
+            <p className="text-gray-600">
+              Enter the customer or reseller mobile number to find your shipments.
+            </p>
+          )}
         </div>
 
         {/* Search Form */}

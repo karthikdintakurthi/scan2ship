@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { MessageCircle, ShieldCheck } from 'lucide-react'
 import { trackingMobile } from '@/lib/tracking-mobile'
 
 type Props = {
@@ -72,6 +73,27 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         void submit(challenge ? 'verify' : 'send')
       }}
     >
+      <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
+        {challenge ? (
+          <MessageCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+        ) : (
+          <ShieldCheck aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+        )}
+        <div role="status" aria-atomic="true">
+          <h3 className="font-semibold">
+            {challenge ? 'OTP sent on WhatsApp' : 'WhatsApp OTP required for tracking'}
+          </h3>
+          <p className="mt-1 text-sm leading-5">
+            {challenge ? (
+              <>Check WhatsApp on <strong>+91 {trackingMobile(mobile)}</strong> for your six-digit code.
+                Enter it below within {validMinutes} minutes. Never share your OTP.</>
+            ) : (
+              <>Enter the customer or reseller mobile number used for the order.
+                We’ll send a six-digit one-time password (OTP) to that number on WhatsApp.</>
+            )}
+          </p>
+        </div>
+      </div>
       {!challenge ? (
         <>
           <div>
@@ -99,10 +121,10 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         </>
       ) : (
         <>
-          <div className="flex flex-wrap justify-between gap-2 text-sm">
-            <span role="status">
-              Check WhatsApp for the code sent to <strong>+91 {trackingMobile(mobile)}</strong>.
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <label htmlFor="tracking-code" className="font-medium">
+              WhatsApp verification code
+            </label>
             <button
               type="button"
               className={actionStyle}
@@ -118,9 +140,6 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
             </button>
           </div>
           <div>
-            <label htmlFor="tracking-code" className="block text-sm font-medium mb-2">
-              WhatsApp verification code
-            </label>
             <input
               key={challenge}
               autoFocus
@@ -140,7 +159,7 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
               }}
             />
             <div className="flex flex-wrap justify-between gap-2 text-sm mt-2 text-gray-600">
-              <span>Valid for {validMinutes} minutes.</span>
+              <span>Didn’t receive the OTP?</span>
               <button
                 type="button"
                 className={actionStyle}
@@ -159,14 +178,14 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         className="w-full rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 disabled:opacity-60"
       >
         {busy === 'send'
-          ? 'Requesting code…'
+          ? 'Sending OTP…'
           : busy === 'verify'
             ? 'Verifying…'
             : challenge
               ? 'Verify and track orders'
               : wait
                 ? `Try again in ${wait}s`
-                : 'Send code on WhatsApp'}
+                : 'Send OTP on WhatsApp'}
       </button>
     </form>
   )
