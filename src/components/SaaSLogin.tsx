@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import Image from 'next/image';
 
@@ -11,27 +11,59 @@ interface SaaSLoginProps {
 export default function SaaSLogin({ onLoginSuccess }: SaaSLoginProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const submitting = useRef(false);
+  const [deadline, setDeadline] = useState(0);
+  const [remaining, setRemaining] = useState(0);
+  const [blockedEmail, setBlockedEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!deadline) return;
+    // Recalculate from the deadline when a background tab resumes.
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setRemaining(seconds);
+      if (!seconds) {
+        setDeadline(0);
+        setBlockedEmail(null);
+      }
+    };
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [deadline]);
   
   // Login form state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const blocked = remaining > 0 && (blockedEmail === null || blockedEmail === loginEmail.trim().toLowerCase());
 
   const { login } = useAuth();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current || blocked) return;
+    submitting.current = true;
     setIsLoading(true);
     setError('');
 
-    const result = await login(loginEmail, loginPassword);
-    
-    if (result.success) {
-      onLoginSuccess();
-    } else {
-      setError(result.error || 'Login failed');
+    try {
+      const result = await login(loginEmail, loginPassword);
+      if (result.success) {
+        onLoginSuccess();
+      } else if (result.retryAfter) {
+        setBlockedEmail(result.scope === 'account' ? loginEmail.trim().toLowerCase() : null);
+        setDeadline(Date.now() + result.retryAfter * 1000);
+        setRemaining(result.retryAfter);
+      } else {
+        setError(result.error || 'Login failed');
+      }
+    } finally {
+      submitting.current = false;
+      setIsLoading(false);
     }
-    
-    setIsLoading(false);
   };
 
   return (
@@ -58,7 +90,16 @@ export default function SaaSLogin({ onLoginSuccess }: SaaSLoginProps) {
           <h2 className="text-2xl font-bold text-gray-900 mb-6 text-center">Sign In</h2>
 
           {/* Error Display */}
-          {error && (
+          {blocked && (
+            <p role="status" className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+              Too many sign-in attempts {blockedEmail ? 'for this email' : 'from this network'}. Try again in{' '}
+              <span role="timer" className="font-semibold tabular-nums"
+                aria-label={`${Math.floor(remaining / 60)} minutes ${remaining % 60} seconds`}>
+                {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
+              </span>.
+            </p>
+          )}
+          {error && !blocked && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md">
               <p className="text-sm text-red-800">{error}</p>
             </div>
@@ -97,7 +138,7 @@ export default function SaaSLogin({ onLoginSuccess }: SaaSLoginProps) {
             
             <button
               type="submit"
-              disabled={isLoading}
+              disabled={isLoading || blocked}
               className="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading ? 'Signing in...' : 'Sign In'}

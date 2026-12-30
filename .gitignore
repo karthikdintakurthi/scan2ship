@@ -132,3 +132,4 @@ playwright-report/index.html
 !/scripts/fast2sms-test.ts
 !/scripts/waybill-print-test.ts
 !/scripts/tracking-otp-test.ts
+!/scripts/login-rate-limit-test.ts
