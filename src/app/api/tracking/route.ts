@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { trackingMobile, type TrackingGroup } from '@/lib/tracking-mobile'
+import { trackingMobile, trackingPhoneMatch, type TrackingGroup } from '@/lib/tracking-mobile'
+import { isDtdcCourier } from '@/lib/dtdc/courier'
 import { trackingOtpEnabled } from '@/lib/tracking-otp-config'
 import { verifiedTrackingMobile } from '@/lib/tracking-otp'
 import { prisma } from '@/lib/prisma'
@@ -40,20 +41,12 @@ export async function POST(request: NextRequest) {
       const page = body.page ?? 1
       if (!Number.isSafeInteger(page) || page < 1 || page > 21474836)
         return NextResponse.json({ error: 'Invalid page.' }, { status: 400, headers })
-      const variants = [
-        mobile,
-        '0' + mobile,
-        '91' + mobile,
-        '+91' + mobile,
-        '910' + mobile,
-        '+910' + mobile,
-        '+91 ' + mobile,
-      ]
       const rows = await prisma.orders.findMany({
-        where: { OR: [{ mobile: { in: variants } }, { reseller_mobile: { in: variants } }] },
+        where: trackingPhoneMatch(mobile),
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         select: {
           ...summary,
+          id: true,
           clientId: true,
           mobile: true,
           tracking_id: true,
@@ -75,6 +68,7 @@ export async function POST(request: NextRequest) {
           orders: [],
         }
         group.orders.push({
+          ...(isDtdcCourier(row.courier_service) && row.tracking_id?.trim() ? { id: row.id } : {}),
           courier_service: row.courier_service,
           created_at: row.created_at.toISOString(),
           tracking_status: row.tracking_status,

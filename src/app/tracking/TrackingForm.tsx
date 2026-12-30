@@ -1,7 +1,9 @@
 'use client'
 
 import { trackingMobile, courierLink, type TrackingGroup } from '@/lib/tracking-mobile'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import TrackingModal from '@/components/TrackingModal'
+import { isDtdcCourier } from '@/lib/dtdc/courier'
 import VerificationForm from './VerificationForm'
 
 export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
@@ -13,27 +15,32 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
   const [selected, setSelected] = useState<number | null>(null)
   const [more, setMore] = useState(false)
   const [page, setPage] = useState(1)
+  const [trackedOrder, setTrackedOrder] = useState<{
+    orderId: number
+    waybillNumber: string
+    courierService: string
+  } | null>(null)
   const merchant = selected === null ? null : groups[selected]
-  const clear = () => {
+  const clear = useCallback(() => {
+    setTrackedOrder(null)
     setGroups([])
     setPage(1)
     setSelected(null)
     setMore(false)
     setError('')
-  }
+  }, [])
+
+  const expireVerification = useCallback(() => {
+    setVerifiedUntil(0)
+    clear()
+    setError('Verification expired. Request a new code to see your shipments.')
+  }, [clear])
 
   useEffect(() => {
     if (!verifiedUntil) return
-    const timeout = window.setTimeout(
-      () => {
-        setVerifiedUntil(0)
-        clear()
-        setError('Verification expired. Request a new code to see your shipments.')
-      },
-      Math.max(0, verifiedUntil - Date.now()),
-    )
+    const timeout = window.setTimeout(expireVerification, Math.max(0, verifiedUntil - Date.now()))
     return () => window.clearTimeout(timeout)
-  }, [verifiedUntil])
+  }, [verifiedUntil, expireVerification])
 
   const search = async (target = 1, deadline = verifiedUntil) => {
     const number = trackingMobile(mobile)
@@ -73,6 +80,7 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
       if (!Array.isArray(matches) || !matches.length)
         throw new Error('No orders found for this mobile number.')
       setPage(target)
+      setTrackedOrder(null)
       setGroups(matches)
       setSelected(matches.length === 1 ? 0 : null)
       setMore(Boolean(data.data.more))
@@ -289,6 +297,10 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
                 {merchant.orders.map((order, index) => {
                   const awb = order.tracking_id
                   const href = awb && courierLink(order.courier_service, awb)
+                  const orderId = order.id
+                  const openTracking = awb && orderId && isDtdcCourier(order.courier_service)
+                    ? () => setTrackedOrder({ orderId, waybillNumber: awb, courierService: order.courier_service })
+                    : null
                   return (
                     <li key={index} className="rounded-xl bg-white p-5 border border-gray-200 shadow-sm">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -310,13 +322,27 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
                           {awb ? (
                             <>
                               Tracking ID{' '}
-                              <strong className="select-all text-gray-900 break-all">{awb}</strong>
+                              {openTracking ? (
+                                <button type="button" onClick={openTracking} className="font-semibold text-blue-700 underline break-all">
+                                  {awb}
+                                </button>
+                              ) : (
+                                <strong className="select-all text-gray-900 break-all">{awb}</strong>
+                              )}
                             </>
                           ) : (
                             'Tracking ID pending'
                           )}
                         </p>
-                        {href && (
+                        {openTracking ? (
+                          <button
+                            type="button"
+                            onClick={openTracking}
+                            className="rounded-lg px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700"
+                          >
+                            Track Shipment
+                          </button>
+                        ) : href && (
                           <a
                             href={href}
                             target="_blank"
@@ -334,6 +360,15 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
             </section>
           )}
         </div>
+        {trackedOrder && (
+          <TrackingModal
+            {...trackedOrder}
+            isOpen
+            publicMobile={trackingMobile(mobile)}
+            onClose={() => setTrackedOrder(null)}
+            onVerificationExpired={expireVerification}
+          />
+        )}
       </div>
     </div>
   )

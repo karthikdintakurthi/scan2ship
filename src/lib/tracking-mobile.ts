@@ -5,7 +5,14 @@ export function trackingMobile(value: unknown) {
   return /^[6-9]\d{9}$/.test(digits) ? digits : ''
 }
 
+// Both public order lists and live tracking must match the same stored formats.
+export function trackingPhoneMatch(mobile: string) {
+  const variants = [mobile, '0' + mobile, '91' + mobile, '+91' + mobile, '910' + mobile, '+910' + mobile, '+91 ' + mobile]
+  return { OR: [{ mobile: { in: variants } }, { reseller_mobile: { in: variants } }] }
+}
+
 export type TrackingOrder = {
+  id?: number
   tracking_status: string | null
   courier_service: string
   created_at: string

@@ -86,6 +86,23 @@ it('only requests orders after verification and asks again if the session expire
   expect(screen.getByRole('alert')).toHaveTextContent(/Verify your mobile/)
 })
 
+it('clears the shipment and asks for a new code if verification expires during live DTDC tracking', async () => {
+  response(start)
+  response(verified)
+  const merchant = orders.data.ordersByClient[0]
+  const shipment = { ...merchant.orders[0], id: 42, courier_service: 'dtdc' }
+  response({ data: { ordersByClient: [{ ...merchant, orders: [shipment] }] } })
+  response({ code: 'OTP_REQUIRED' }, 401)
+  const user = await requestCode()
+  await user.type(await screen.findByLabelText('WhatsApp verification code'), '123456')
+  await user.click(screen.getByText('Verify and track orders'))
+  await user.click(await screen.findByRole('button', { name: 'Track Shipment' }))
+  expect(await screen.findByText('Send code on WhatsApp')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText('TEST123')).toBeNull()
+  expect(screen.getByRole('alert')).toHaveTextContent('Verification expired')
+})
+
 it('shows a delivery failure without performing an unverified search', async () => {
   response({ error: 'Verification unavailable' }, 503)
   await requestCode()

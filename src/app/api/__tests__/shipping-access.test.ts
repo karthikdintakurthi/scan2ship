@@ -145,6 +145,7 @@ it('loads authorized shipment events without putting pickup credentials in the U
 it('groups public tracking by merchant without returning private order or contact fields', async () => {
   const mobile = '9000000000'
   const row = {
+    id: 42,
     clientId: 'c',
     clients: { name: 'name', companyName: 'Shop' },
     mobile,
@@ -159,7 +160,7 @@ it('groups public tracking by merchant without returning private order or contac
   }
   db.orders.findMany.mockResolvedValue([
     row,
-    { ...row, mobile: '9888888888' },
+    { ...row, id: 43, mobile: '9888888888', courier_service: 'DTDC_COD', tracking_id: ' ABC123 ' },
     { ...row, clientId: 'd', clients: { companyName: 'Other' } },
   ])
   const result = await track(request({ mobile, view: 'orders' }))
@@ -170,6 +171,8 @@ it('groups public tracking by merchant without returning private order or contac
     'reseller',
   ])
   expect(data.ordersByClient[0].orders[0].tracking_id).toBe('TEST')
+  expect(data.ordersByClient[0].orders[1]).toMatchObject({ id: 43, tracking_id: 'ABC123' })
+  expect(db.orders.findMany.mock.calls[0][0].select.id).toBe(true)
   expect(Object.keys(data.ordersByClient[0].orders[0]).sort()).toEqual([
     'courier_service',
     'created_at',
