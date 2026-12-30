@@ -408,7 +408,29 @@ async function run() {
   assert.equal((await manage(clientId, enable)).status, 200)
   const link = await (await manage(clientId, { action: 'add', phone, userId, automatic: true })).json()
   assert(link.code)
-  await post(link.code)
+  // Signed, ignored messages and verification should only log fixed outcomes.
+  const info = console.info
+  const outcomes: unknown[][] = []
+  try {
+    console.info = (...args: unknown[]) => {
+      if (args[0] === 'WhatsApp webhook outcomes:') outcomes.push(args)
+      else info(...args)
+    }
+    await post(link.code, undefined, id(), staff, 'other-phone')
+    await post('VERIFY ' + randomBytes(12).toString('hex'))
+    await post('private test text')
+    assert.equal(signals.length, 0)
+    await post(link.code)
+  } finally {
+    console.info = info
+  }
+  assert.deepEqual(
+    outcomes,
+    ['phone_mismatch', 'verify_unmatched_or_expired', 'unlinked_sender', 'verified'].map((label) => [
+      'WhatsApp webhook outcomes:', label,
+    ]),
+  )
+  console.log('PASS signed webhook diagnostics use only fixed labels')
   assert.equal(signals.length, 1)
   const duplicate = signals[0]
   await drain()

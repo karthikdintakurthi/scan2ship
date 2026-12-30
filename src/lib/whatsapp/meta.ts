@@ -100,28 +100,35 @@ type Event = {
   }[]
 }
 
-async function receive(m: Incoming) {
-  if (!m?.id || !['interactive', 'text'].includes(m.type)) return
+// Only these fixed labels can reach inbound diagnostics. Never pass webhook data to the logger.
+type Outcome =
+  | 'other_object' | 'other_field' | 'notifications_inbound' | 'notifications_status'
+  | 'orders_off' | 'account_mismatch' | 'phone_mismatch' | 'orders_status' | 'empty_change'
+  | 'unsupported_message' | 'no_sender' | 'invalid_body' | 'invalid_time' | 'duplicate'
+  | 'verify_unmatched_or_expired' | 'verify_phone_mismatch' | 'verify_conflict' | 'verified'
+  | 'unlinked_sender' | 'ambiguous_sender' | 'identity_mismatch' | 'phone_changed'
+  | 'before_verification' | 'inactive_user' | 'rate_limited' | 'queued'
+
+async function receive(m: Incoming, note: (outcome: Outcome) => undefined) {
+  if (!m?.id || !['interactive', 'text'].includes(m.type)) return note('unsupported_message')
   const phone = typeof m.from === 'string' && /^\d{7,15}$/.test(m.from) ? m.from : undefined
   const identity = (typeof m.from_user_id === 'string' && m.from_user_id) || undefined
-  if (!phone && !identity) return
+  if (!phone && !identity) return note('no_sender')
   const choice =
     m.type === 'interactive' ? m.interactive?.button_reply || m.interactive?.list_reply : undefined
   const text = m.type === 'text' ? m.text?.body?.trim() : choice?.id
   const time = Number(m.timestamp) * 1000
+  if (typeof text !== 'string' || !text || text.length > 4096) return note('invalid_body')
   if (
-    typeof text !== 'string' ||
-    !text ||
-    text.length > 4096 ||
     !Number.isFinite(time) ||
     time > Date.now() + 60000 ||
     time < Date.now() - 7 * 86400000
   )
-    return
+    return note('invalid_time')
   const key = hash(JSON.stringify([process.env.WA_WABA_ID, process.env.WA_PHONE_ID, m.id]))
   const verify = /^VERIFY ([a-f\d]{24})$/i.exec(text)
   return prisma.$transaction(async (tx) => {
-    if (await tx.whatsapp_messages.findUnique({ where: { key }, select: { id: true } })) return
+    if (await tx.whatsapp_messages.findUnique({ where: { key }, select: { id: true } })) return note('duplicate')
     if (verify) {
       const sender = await tx.whatsapp_senders.findFirst({
         where: {
@@ -132,12 +139,13 @@ async function receive(m: Incoming) {
           settings: { enabled: true },
         },
       })
-      if (!sender || (phone && phone !== sender.phone) || (!phone && !identity)) return
+      if (!sender) return note('verify_unmatched_or_expired')
+      if (phone && phone !== sender.phone) return note('verify_phone_mismatch')
       // A private, one-time code binds a phone-hidden identity. Never trust its typed phone number.
       const conflict = await tx.whatsapp_senders.findFirst({
         where: { OR: [{ verifiedPhone: sender.phone }, ...(identity ? [{ identity }] : [])] },
       })
-      if (conflict) return
+      if (conflict) return note('verify_conflict')
       await tx.whatsapp_senders.update({
         where: { id: sender.id, challenge: hash(verify[1]), active: true },
         data: {
@@ -151,6 +159,7 @@ async function receive(m: Incoming) {
       await reply(tx, sender.id, key, {
         text: 'Your WhatsApp account is linked to Scan2Ship. Forward one address per message. Send HELP for support.',
       })
+      note('verified')
       return true
     }
     const matches = await tx.whatsapp_senders.findMany({
@@ -163,26 +172,23 @@ async function receive(m: Incoming) {
       take: 2,
     })
     const s = matches[0]
-    if (
-      matches.length !== 1 ||
-      (identity && s.identity && s.identity !== identity) ||
-      (phone && s.verifiedPhone && s.verifiedPhone !== phone) ||
-      time + 1000 < s.verifiedAt!.getTime()
-    )
-      return
+    if (matches.length !== 1) return note(matches.length ? 'ambiguous_sender' : 'unlinked_sender')
+    if (identity && s.identity && s.identity !== identity) return note('identity_mismatch')
+    if (phone && s.verifiedPhone && s.verifiedPhone !== phone) return note('phone_changed')
+    if (time + 1000 < s.verifiedAt!.getTime()) return note('before_verification')
     if (
       !(await tx.users.findFirst({
         where: { id: s.userId, clientId: s.clientId, isActive: true, clients: { isActive: true } },
         select: { id: true },
       }))
     )
-      return
+      return note('inactive_user')
     if (
       (await tx.whatsapp_messages.count({
         where: { senderId: s.id, direction: 'in', createdAt: { gt: new Date(Date.now() - 60000) } },
       })) >= 60
     )
-      return
+      return note('rate_limited')
     if (!s.identity && identity) {
       const bound = await tx.whatsapp_senders.updateMany({
         where: { id: s.id, active: true, identity: null },
@@ -204,30 +210,52 @@ async function receive(m: Incoming) {
         payload: seal({ text, at: time, action: choice ? 'choice' : undefined }),
       },
     })
+    note('queued')
     return true
   })
 }
 
 export async function ingest(event: Event) {
-  if (event?.object !== 'whatsapp_business_account') return false
+  const outcomes = new Set<Outcome>()
+  const note = (outcome: Outcome) => {
+    outcomes.add(outcome)
+    return undefined
+  }
+  const report = () => console.info('WhatsApp webhook outcomes:', [...outcomes].join(','))
+  if (event?.object !== 'whatsapp_business_account') {
+    note('other_object')
+    report()
+    return false
+  }
   let queued = false
   const customer = notificationRoute()
   const orders = configured()
   for (const entry of event.entry || []) {
     for (const change of entry.changes || []) {
       const v = change.value
-      if (change.field !== 'messages') continue
+      if (change.field !== 'messages') {
+        note('other_field')
+        continue
+      }
       const phone = v?.metadata?.phone_number_id
       if (customer && entry.id === customer.account && phone === customer.phone) {
         // The customer number is outbound only. Never forward incoming OTPs to the order parser.
+        if (v.messages?.length) note('notifications_inbound')
+        if (v.statuses?.length) note('notifications_status')
         for (const status of v.statuses || []) await recordTemplateStatus(status)
         continue
       }
       // Preserve retries for order events if an enabled order deployment is missing credentials.
       if (!orders && enabled()) throw Error('WhatsApp order configuration unavailable')
-      if (!orders || entry.id !== process.env.WA_WABA_ID || phone !== process.env.WA_PHONE_ID) continue
+      if (!orders || entry.id !== process.env.WA_WABA_ID || phone !== process.env.WA_PHONE_ID) {
+        if (!orders) note('orders_off')
+        if (entry.id !== process.env.WA_WABA_ID) note('account_mismatch')
+        if (phone !== process.env.WA_PHONE_ID) note('phone_mismatch')
+        continue
+      }
+      if (v.statuses?.length) note('orders_status')
       for (const m of v.messages || []) {
-        if (await receive(m)) queued = true
+        if (await receive(m, note)) queued = true
       }
       for (const s of v.statuses || []) {
         if (s.id && ['delivered', 'failed', 'read'].includes(s.status))
@@ -238,6 +266,8 @@ export async function ingest(event: Event) {
       }
     }
   }
+  if (!outcomes.size) note('empty_change')
+  report()
   return queued
 }
 
