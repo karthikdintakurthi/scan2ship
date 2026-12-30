@@ -159,7 +159,7 @@ export async function GET(
           id: location.id,
           name: location.label,
           value: location.value,
-          delhiveryApiKey: location.delhiveryApiKey || null, // Return actual API key, not masked
+          delhiveryApiKey: location.delhiveryApiKey ? '••••' : null,
           isActive: true
         })),
         courierServices: client.courier_services.map(service => ({
@@ -282,7 +282,7 @@ export async function GET(
 
     return NextResponse.json({
       config: responseData
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
 
   } catch (error) {
     console.error('❌ [API_ADMIN_CLIENT_CONFIG_GET] Unexpected error:', error);
@@ -631,11 +631,10 @@ export async function PUT(
       message: 'Client configuration updated successfully'
     });
 
-  } catch (error) {
-    console.error('❌ [API_ADMIN_CLIENT_CONFIG_PUT] Error updating client config:', error);
-    const errorMessage = error instanceof Error ? error.message : 'Failed to update client configuration';
+  } catch {
+    // Prisma errors can contain submitted credentials.
     return NextResponse.json(
-      { error: errorMessage },
+      { error: 'Failed to update client configuration' },
       { status: 500 }
     );
   }

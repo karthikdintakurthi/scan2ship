@@ -91,11 +91,11 @@ it('only requests orders after verification and asks again if the session expire
   expect(screen.getByRole('alert')).toHaveTextContent(/Verify your mobile/)
 })
 
-it('clears the shipment and asks for a new code if verification expires during live DTDC tracking', async () => {
+it.each(['dtdc', 'delhivery'])('clears the shipment and asks for a new code if verification expires during live %s tracking', async courier => {
   response(start)
   response(verified)
   const merchant = orders.data.ordersByClient[0]
-  const shipment = { ...merchant.orders[0], id: 42, courier_service: 'dtdc' }
+  const shipment = { ...merchant.orders[0], id: 42, courier_service: courier }
   response({ data: { ordersByClient: [{ ...merchant, orders: [shipment] }] } })
   response({ code: 'OTP_REQUIRED' }, 401)
   const user = await requestCode()

@@ -3,6 +3,7 @@
 import { trackingMobile, courierLink, type TrackingGroup } from '@/lib/tracking-mobile'
 import { useCallback, useEffect, useState } from 'react'
 import TrackingModal from '@/components/TrackingModal'
+import { isDelhiveryCourier } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
 import VerificationForm from './VerificationForm'
 
@@ -298,7 +299,7 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
                   const awb = order.tracking_id
                   const href = awb && courierLink(order.courier_service, awb)
                   const orderId = order.id
-                  const openTracking = awb && orderId && isDtdcCourier(order.courier_service)
+                  const openTracking = awb && orderId && (isDtdcCourier(order.courier_service) || isDelhiveryCourier(order.courier_service))
                     ? () => setTrackedOrder({ orderId, waybillNumber: awb, courierService: order.courier_service })
                     : null
                   return (

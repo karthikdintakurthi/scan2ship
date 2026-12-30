@@ -2566,7 +2566,7 @@ export default function ClientSettingsPage() {
                       <p className="text-sm text-gray-500">{location.value}</p>
                       {location.delhiveryApiKey && (
                         <p className="text-xs text-gray-400 mt-1">
-                          API Key: {location.delhiveryApiKey}
+                          Delhivery API key configured
                         </p>
                       )}
                     </div>

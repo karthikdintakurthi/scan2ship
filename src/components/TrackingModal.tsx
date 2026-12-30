@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { courierLink } from '@/lib/tracking-mobile'
+import { isDelhiveryCourier } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
 import { X, Package, MapPin, Clock, CheckCircle, AlertCircle, Truck } from 'lucide-react'
 
@@ -39,13 +41,16 @@ export default function TrackingModal({
   isOpen, onClose, waybillNumber, courierService, orderId, publicMobile, onVerificationExpired
 }: TrackingModalProps) {
   const isDtdc = isDtdcCourier(courierService)
-  const supported = isDtdc || courierService.toLowerCase() === 'delhivery'
+  const supported = isDtdc || isDelhiveryCourier(courierService)
   const [trackingData, setTrackingData] = useState<TrackingData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [refresh, setRefresh] = useState(0)
-  const publicDtdc = isDtdc && publicMobile !== undefined
-  const fallbackUrl = `https://www.dtdc.com/track-your-shipment/?awb=${encodeURIComponent(waybillNumber)}`
+  const [allowFallback, setAllowFallback] = useState(false)
+  const isPublic = publicMobile !== undefined
+  const fallbackUrl = isDtdc
+    ? `https://www.dtdc.com/track-your-shipment/?awb=${encodeURIComponent(waybillNumber)}`
+    : courierLink(courierService, waybillNumber)
 
   useEffect(() => {
     if (!isOpen || !waybillNumber || !supported) return
@@ -56,10 +61,12 @@ export default function TrackingModal({
       setTrackingData(null)
       setLoading(true)
       setError(null)
+      setAllowFallback(false)
 
       try {
-        if (publicDtdc) {
-          const response = await fetch('/api/tracking/dtdc/public', {
+        if (isPublic) {
+          const endpoint = isDtdc ? '/api/tracking/dtdc/public' : '/api/tracking/delhivery/public'
+          const response = await fetch(endpoint, {
             method: 'POST', signal,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ orderId, mobile: publicMobile, awb: waybillNumber })
@@ -67,6 +74,10 @@ export default function TrackingModal({
           if (signal.aborted) return
           if (response.status === 401) {
             onVerificationExpired?.()
+            return
+          }
+          if (response.status === 429) {
+            setError('Too many tracking requests. Please wait a moment and try again.')
             return
           }
           if (response.status === 400 || response.status === 404) {
@@ -90,7 +101,7 @@ export default function TrackingModal({
 
         const endpoint = isDtdc
           ? '/api/tracking/dtdc?orderId=' + orderId
-          : `/api/tracking/delhivery?waybill=${encodeURIComponent(waybillNumber)}`
+          : `/api/tracking/delhivery?waybill=${encodeURIComponent(waybillNumber)}&orderId=${orderId}`
         const response = await fetch(endpoint, {
           signal,
           headers: {
@@ -105,16 +116,18 @@ export default function TrackingModal({
         } else {
           setError(result.error || 'Failed to fetch tracking data')
         }
-      } catch (err) {
+      } catch {
         if (signal.aborted) return
-        if (publicDtdc) {
+        if (isPublic) setAllowFallback(true)
+        if (isPublic && isDtdc && fallbackUrl) {
           // A same-tab redirect works even after an async check with popup blocking enabled.
           setError('Continue on DTDC to track this shipment.')
           window.location.assign(fallbackUrl)
           return
         }
-        setError('Network error while fetching tracking data')
-        console.error('Tracking fetch error:', err)
+        setError(isPublic
+          ? 'Live Delhivery updates are unavailable. Try again or track on Delhivery.'
+          : 'Network error while fetching tracking data')
       } finally {
         if (!signal.aborted) setLoading(false)
       }
@@ -125,7 +138,7 @@ export default function TrackingModal({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, publicDtdc, fallbackUrl, refresh, onVerificationExpired])
+  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, isPublic, fallbackUrl, refresh, onVerificationExpired])
 
   const getStatusIcon = (status: string) => {
     const statusLower = status.toLowerCase()
@@ -148,8 +161,11 @@ export default function TrackingModal({
   const formatDate = (dateString: string) => {
     if (!dateString) return '—'
     try {
-      return new Date(dateString).toLocaleString('en-IN', {
-        ...(isDtdc ? { timeZone: 'Asia/Kolkata' } : {}),
+      const localScan = !isDtdc && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(dateString)
+      const date = new Date(localScan ? dateString.replace(' ', 'T') + '+05:30' : dateString)
+      if (Number.isNaN(date.getTime())) return '—'
+      return date.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
         year: 'numeric',
         month: 'short',
         day: 'numeric',
@@ -164,15 +180,15 @@ export default function TrackingModal({
   if (!isOpen) return null
 
   return (
-    <div role="dialog" aria-label="Package tracking" className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+    <div role="dialog" aria-modal="true" aria-label="Package tracking" className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
       <div className="flex flex-col bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200">
+        <div className="flex items-center justify-between p-4 sm:p-6 border-b border-gray-200">
           <div className="flex items-center space-x-3">
             <Package className="w-6 h-6 text-blue-600" />
             <div>
-              <h2 className="text-xl font-semibold text-gray-900">{isDtdc ? 'DTDC Package Tracking' : 'Package Tracking'}</h2>
-              <p className="text-sm text-gray-600">Waybill: {waybillNumber}</p>
+              <h2 className="text-base sm:text-xl font-semibold text-gray-900">{isDtdc ? 'DTDC Package Tracking' : supported ? 'Delhivery Package Tracking' : 'Package Tracking'}</h2>
+              <p className="break-all text-sm text-gray-600">Waybill: {waybillNumber}</p>
             </div>
           </div>
           <button
@@ -185,7 +201,7 @@ export default function TrackingModal({
         </div>
 
         {/* Content */}
-        <div className="min-h-0 p-6 overflow-y-auto">
+        <div className="min-h-0 p-4 sm:p-6 overflow-y-auto break-words overscroll-contain">
           {loading && (
             <div className="flex items-center justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -205,19 +221,19 @@ export default function TrackingModal({
               >
                 Try again
               </button>
-              {publicDtdc && (
-                <a href={fallbackUrl} rel="noreferrer" className="ml-4 text-sm text-blue-700 underline">
-                  Track on DTDC
+              {isPublic && (isDtdc || allowFallback) && fallbackUrl && (
+                <a href={fallbackUrl} target={isDtdc ? undefined : '_blank'} rel="noopener noreferrer" className="ml-4 text-sm text-blue-700 underline">
+                  Track on {isDtdc ? 'DTDC' : 'Delhivery'}
                 </a>
               )}
             </div>
           )}
 
           {trackingData && !loading && (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               {/* Current Status */}
               <div className="bg-gray-50 rounded-lg p-4">
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
                   <h3 className="text-lg font-medium text-gray-900">Current Status</h3>
                   <div className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(trackingData.current_status)}`}>
                     {trackingData.current_status}
@@ -226,32 +242,32 @@ export default function TrackingModal({
                 {trackingData.current_status_description && <p className="text-gray-700 mb-2">{trackingData.current_status_description}</p>}
                 <div className="flex items-center text-sm text-gray-600">
                   <MapPin className="w-4 h-4 mr-1" />
-                  <span>{trackingData.current_location}</span>
+                  <span>{trackingData.current_location || '—'}</span>
                 </div>
               </div>
 
               {/* Package Details */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-white border border-gray-200 rounded-lg p-4">
+              <div className="grid grid-cols-2 gap-2 sm:gap-4 text-sm sm:text-base">
+                <div className="min-w-0 bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                   <h4 className="font-medium text-gray-900 mb-2">Origin</h4>
-                  <p className="text-gray-600">{trackingData.origin}</p>
+                  <p className="text-gray-600">{trackingData.origin || '—'}</p>
                 </div>
-                <div className="bg-white border border-gray-200 rounded-lg p-4">
+                <div className="min-w-0 bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                   <h4 className="font-medium text-gray-900 mb-2">Destination</h4>
-                  <p className="text-gray-600">{trackingData.destination}</p>
+                  <p className="text-gray-600">{trackingData.destination || '—'}</p>
                 </div>
-                <div className="bg-white border border-gray-200 rounded-lg p-4">
+                <div className="min-w-0 bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                   <h4 className="font-medium text-gray-900 mb-2">Pickup Date</h4>
                   <p className="text-gray-600">{formatDate(trackingData.pickup_date)}</p>
                 </div>
                 {trackingData.expected_delivery_date && (
-                  <div className="bg-white border border-gray-200 rounded-lg p-4">
+                  <div className="min-w-0 bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                     <h4 className="font-medium text-gray-900 mb-2">Expected Delivery</h4>
                     <p className="text-gray-600">{formatDate(trackingData.expected_delivery_date)}</p>
                   </div>
                 )}
                 {trackingData.delivered_date && (
-                  <div className="bg-white border border-gray-200 rounded-lg p-4">
+                  <div className="min-w-0 bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                     <h4 className="font-medium text-gray-900 mb-2">Delivered Date</h4>
                     <p className="text-gray-600">{formatDate(trackingData.delivered_date)}</p>
                   </div>
@@ -269,7 +285,7 @@ export default function TrackingModal({
                         {getStatusIcon(event.status)}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2">
                           <p className="text-sm font-medium text-gray-900">{event.status}</p>
                           <p className="text-xs text-gray-500">{formatDate(event.timestamp)}</p>
                         </div>
@@ -301,7 +317,7 @@ export default function TrackingModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end space-x-3 p-6 border-t border-gray-200 bg-gray-50">
+        <div className="flex items-center justify-end space-x-3 p-4 sm:p-6 border-t border-gray-200 bg-gray-50">
           <button
             onClick={onClose}
             className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"

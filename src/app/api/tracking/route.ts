@@ -1,3 +1,4 @@
+import { delhiveryWaybill, isDelhiveryCourier, isSingleWaybill } from '@/lib/delhivery/courier'
 import { NextRequest, NextResponse } from 'next/server'
 import { trackingMobile, trackingPhoneMatch, type TrackingGroup } from '@/lib/tracking-mobile'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
@@ -67,12 +68,15 @@ export async function POST(request: NextRequest) {
           clientName: row.clients.companyName || row.clients.name || 'Merchant',
           orders: [],
         }
+        const delhivery = isDelhiveryCourier(row.courier_service)
+        const awb = delhivery ? delhiveryWaybill(row) : row.tracking_id?.trim() || row.delhivery_waybill_number?.trim() || null
+        const liveTracking = delhivery ? isSingleWaybill(awb) : isDtdcCourier(row.courier_service) && row.tracking_id?.trim()
         group.orders.push({
-          ...(isDtdcCourier(row.courier_service) && row.tracking_id?.trim() ? { id: row.id } : {}),
+          ...(liveTracking ? { id: row.id } : {}),
           courier_service: row.courier_service,
           created_at: row.created_at.toISOString(),
           tracking_status: row.tracking_status,
-          tracking_id: row.tracking_id?.trim() || row.delhivery_waybill_number?.trim() || null,
+          tracking_id: awb,
           search_type: trackingMobile(row.mobile) === mobile ? 'customer' : 'reseller',
         })
         groups.set(row.clientId, group)

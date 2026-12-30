@@ -127,7 +127,7 @@ it('matches a reversed response by waybill across 51 orders, skipping missing an
 
 it('loads authorized shipment events without putting pickup credentials in the URL', async () => {
   const query = { url: 'http://localhost/api/tracking/delhivery?waybill=123' } as NextRequest
-  db.orders.findMany.mockResolvedValue([{ id: 42, pickup_location: 'stored' }])
+  db.orders.findMany.mockResolvedValue([{ id: 42, pickup_location: 'stored', delhivery_waybill_number: '123' }])
   jest.mocked(getDelhiveryApiKey).mockResolvedValue('private-test-key')
   jest.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({
     ShipmentData: [
@@ -140,6 +140,17 @@ it('loads authorized shipment events without putting pickup credentials in the U
   expect(db.orders.findMany.mock.calls[0][0].where.AND[0]).toEqual({ clientId: user.clientId, created_by: user.id })
   expect(fetch).toHaveBeenCalledWith('https://track.delhivery.com/api/v1/packages/json/?waybill=123',
     expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Token private-test-key' }) }))
+})
+
+it('checks the signed-in order scope and rejects a stale tracking ID before loading credentials', async () => {
+  const query = { url: 'http://localhost/api/tracking/delhivery?waybill=old&orderId=42' } as NextRequest
+  db.orders.findMany.mockResolvedValue([{ id: 42, pickup_location: 'stored', tracking_id: 'old', delhivery_waybill_number: '123' }])
+  expect((await loadShipment(query)).status).toBe(404)
+  expect(db.orders.findMany.mock.calls[0][0].where.AND).toEqual([
+    { clientId: user.clientId, created_by: user.id }, expect.objectContaining({ id: 42 })
+  ])
+  expect(getDelhiveryApiKey).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
 })
 
 it('groups public tracking by merchant without returning private order or contact fields', async () => {
@@ -170,12 +181,13 @@ it('groups public tracking by merchant without returning private order or contac
     'customer',
     'reseller',
   ])
-  expect(data.ordersByClient[0].orders[0].tracking_id).toBe('TEST')
+  expect(data.ordersByClient[0].orders[0]).toMatchObject({ id: 42, tracking_id: 'TEST' })
   expect(data.ordersByClient[0].orders[1]).toMatchObject({ id: 43, tracking_id: 'ABC123' })
   expect(db.orders.findMany.mock.calls[0][0].select.id).toBe(true)
   expect(Object.keys(data.ordersByClient[0].orders[0]).sort()).toEqual([
     'courier_service',
     'created_at',
+    'id',
     'search_type',
     'tracking_id',
     'tracking_status',

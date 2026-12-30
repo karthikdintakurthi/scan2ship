@@ -306,6 +306,8 @@ async function run() {
   }
   const otherParams = { params: Promise.resolve({ id: other }) }
   const clientResponse = await clientSettings.GET(adminRequest(master), otherParams)
+  const savedKeyMask = (await clientResponse.clone().json()).config.pickupLocations[0].delhiveryApiKey
+  assert.equal(savedKeyMask, '••••')
   const listResponse = await allClients.GET(adminRequest(master))
   const systemResponse = await systemSettings.GET(adminRequest(master))
   for (const response of [clientResponse, listResponse, systemResponse]) {
@@ -382,7 +384,7 @@ async function run() {
     200,
   )
   const locations = [
-    { id: otherPickup, name: 'Renamed warehouse', value: 'warehouse' },
+    { id: otherPickup, name: 'Renamed warehouse', value: 'warehouse', delhiveryApiKey: savedKeyMask },
     { id: pickup, name: 'New', value: 'new' },
   ]
   assert.equal(
@@ -393,6 +395,8 @@ async function run() {
     ).status,
     200,
   )
+  const renamed = await prisma.pickup_locations.findUniqueOrThrow({ where: { id: otherPickup } })
+  assert.equal(renamed.delhiveryApiKey, 'fake')
   const saved = await (await manage(other)).json()
   assert.equal(saved.settings.courier, 'delhivery')
   assert.equal(saved.settings.pickup, otherPickup)

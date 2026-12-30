@@ -117,6 +117,7 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
   const [clientId, setClientId] = useState<string>('');
 
   // Editing states
+  const [removeDelhiveryKey, setRemoveDelhiveryKey] = useState(false);
   const [editingPickupLocation, setEditingPickupLocation] = useState<string | null>(null);
   const [editingCourierService, setEditingCourierService] = useState<string | null>(null);
 
@@ -349,7 +350,6 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
       const token = localStorage.getItem('authToken');
       
       console.log('🔍 [ADMIN_CLIENT_SETTINGS] Fetching client config for client ID:', clientId);
-      console.log('🔍 [ADMIN_CLIENT_SETTINGS] Auth token:', token ? `${token.substring(0, 20)}...` : 'null');
       
       const response = await fetch(`/api/admin/settings/clients/${clientId}`, {
         headers: {
@@ -361,7 +361,6 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
 
       if (response.ok) {
         const data = await response.json();
-        console.log('🔍 [ADMIN_CLIENT_SETTINGS] Response data:', data);
         setConfig(data.config);
       } else {
         const errorText = await response.text();
@@ -990,7 +989,8 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
                                 ...location,
                                 name: editingPickupLocationData.name,
                                 value: editingPickupLocationData.value,
-                                delhiveryApiKey: editingPickupLocationData.delhiveryApiKey
+                                delhiveryApiKey: removeDelhiveryKey ? null
+                                  : editingPickupLocationData.delhiveryApiKey.trim() || location.delhiveryApiKey
                               };
                               
                               setConfig({
@@ -1034,11 +1034,20 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
                       />
                       <input
                         type="password"
-                        placeholder="Delhivery API Key (optional)"
+                        autoComplete="new-password"
+                        aria-label="Delhivery API key"
+                        disabled={removeDelhiveryKey}
+                        placeholder={location.delhiveryApiKey ? 'Leave blank to keep the saved Delhivery key' : 'Delhivery API key (optional)'}
                         value={editingPickupLocationData.delhiveryApiKey}
                         onChange={(e) => setEditingPickupLocationData({...editingPickupLocationData, delhiveryApiKey: e.target.value})}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                       />
+                      {location.delhiveryApiKey && (
+                        <label className="flex items-center gap-2 text-sm text-gray-700">
+                          <input type="checkbox" checked={removeDelhiveryKey} onChange={e => setRemoveDelhiveryKey(e.target.checked)} />
+                          Remove saved Delhivery key
+                        </label>
+                      )}
                     </div>
                   ) : (
                     // View mode
@@ -1047,17 +1056,18 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
                         <h3 className="font-medium text-gray-900">{location.name}</h3>
                         <p className="text-sm text-gray-600 mb-2">Value: {location.value}</p>
                         {location.delhiveryApiKey && (
-                          <p className="text-sm text-gray-600">API Key: {location.delhiveryApiKey}</p>
+                          <p className="text-sm text-gray-600">Delhivery API key configured</p>
                         )}
                       </div>
                       <div className="flex items-center space-x-2">
                         <button
                           onClick={() => {
                             setEditingPickupLocation(location.id);
+                            setRemoveDelhiveryKey(false);
                             setEditingPickupLocationData({
                               name: location.name,
                               value: location.value,
-                              delhiveryApiKey: location.delhiveryApiKey || ''
+                              delhiveryApiKey: ''
                             });
                           }}
                           className="text-blue-600 hover:text-blue-800 text-sm"
@@ -1113,6 +1123,7 @@ export default function ClientSettingsPage({ params }: { params: Promise<{ id: s
                   />
                   <input
                     type="password"
+                    autoComplete="new-password"
                     placeholder="Delhivery API Key (optional)"
                     value={newPickupLocation.delhiveryApiKey}
                     onChange={(e) => setNewPickupLocation({...newPickupLocation, delhiveryApiKey: e.target.value})}
