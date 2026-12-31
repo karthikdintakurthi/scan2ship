@@ -11,7 +11,7 @@ const order = {
   search_type: 'customer',
 }
 const merchant = {
-  clientName: 'Test Shop',
+  clientName: 'T••••p',
   orders: [order, { ...order, tracking_id: null, tracking_status: null }],
 }
 function reply(groups: unknown[]) {
@@ -33,6 +33,7 @@ it('shows all matching shipments for one merchant, with working links, and clear
   reply([merchant])
   const user = await lookUp()
   expect(await screen.findByText('Delivered')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'T••••p' })).toBeInTheDocument()
   expect(screen.getByText('Tracking ID pending')).toBeInTheDocument()
   expect(screen.getByRole('link')).toHaveAttribute(
     'href',
@@ -52,18 +53,19 @@ it('lets a reseller switch between matching merchants', async () => {
   reply([
     merchant,
     {
-      clientName: 'Another shop',
+      clientName: 'T••••p',
       orders: [{ ...order, tracking_id: 'B2', courier_service: 'dtdc_api', search_type: 'reseller' }],
     },
   ])
   const user = await lookUp()
   expect(await screen.findByText('Choose a merchant')).toBeInTheDocument()
   expect(screen.queryByText('TEST100')).toBeNull()
-  await user.click(screen.getByText('Another shop'))
+  await user.click(screen.getByText('T••••p (2)'))
+  expect(screen.getByRole('heading', { name: 'T••••p (2)' })).toBeInTheDocument()
   expect(screen.getByText(/Reseller/)).toBeInTheDocument()
   expect(screen.getByRole('link')).toHaveAttribute('href', 'https://www.dtdc.com/track-your-shipment/')
   await user.click(screen.getByText('Change merchant'))
-  await user.click(screen.getByText('Test Shop'))
+  await user.click(screen.getByText('T••••p (1)'))
   expect(screen.getByText('TEST100')).toBeInTheDocument()
   expect(screen.queryByText('B2')).toBeNull()
 })
@@ -84,10 +86,10 @@ it('lets customers browse older shipments without entering their number again', 
       ok: true,
       json: async () => ({ data: { ordersByClient: [merchant], more: true } }),
     } as Response)
-  reply([{ ...merchant, clientName: 'Older shop' }])
+  reply([{ ...merchant, clientName: 'O••••p' }])
   const user = await lookUp()
   await user.click(await screen.findByText(/Older shipments/))
-  expect(await screen.findByText('Older shop')).toBeInTheDocument()
+  expect(await screen.findByText('O••••p')).toBeInTheDocument()
   expect(screen.getByText(/Newer shipments/)).toBeEnabled()
   expect(fetch).toHaveBeenLastCalledWith(
     '/api/tracking',

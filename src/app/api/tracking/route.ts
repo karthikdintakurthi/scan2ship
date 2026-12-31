@@ -7,6 +7,15 @@ import { verifiedTrackingMobile } from '@/lib/tracking-otp'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 
+const characters = new Intl.Segmenter('en', { granularity: 'grapheme' })
+
+// Keep the original name and its length out of every public tracking response.
+function maskedMerchant(companyName: string | null) {
+  const parts = Array.from(characters.segment(companyName?.trim() || ''), part => part.segment)
+  if (parts.length < 2) return 'Merchant'
+  return parts[0] + '••••' + (parts.length >= 4 ? parts[parts.length - 1] : '')
+}
+
 export async function POST(request: NextRequest) {
   try {
     const blocked = await applySecurityMiddleware(request, new NextResponse(), { rateLimit: 'api' })
@@ -36,8 +45,8 @@ export async function POST(request: NextRequest) {
     const summary = { courier_service: true, tracking_status: true, created_at: true } as const
     const headers = { 'Cache-Control': 'private, no-store' }
 
-    // The tracking page asks for groups explicitly. Keep other callers' summary
-    // and exact-identifier responses unchanged. Never spread order rows into public responses.
+    // The tracking page asks for groups explicitly. Group by client ID even
+    // when different merchants have the same masked display name.
     if (!identifier && body.view === 'orders') {
       const page = body.page ?? 1
       if (!Number.isSafeInteger(page) || page < 1 || page > 21474836)
@@ -52,7 +61,7 @@ export async function POST(request: NextRequest) {
           mobile: true,
           tracking_id: true,
           delhivery_waybill_number: true,
-          clients: { select: { companyName: true, name: true } },
+          clients: { select: { companyName: true } },
         },
         skip: (page - 1) * 100,
         take: 101,
@@ -65,7 +74,7 @@ export async function POST(request: NextRequest) {
       const groups = new Map<string, TrackingGroup>()
       for (const row of rows.slice(0, 100)) {
         const group: TrackingGroup = groups.get(row.clientId) ?? {
-          clientName: row.clients.companyName || row.clients.name || 'Merchant',
+          clientName: maskedMerchant(row.clients.companyName),
           orders: [],
         }
         const delhivery = isDelhiveryCourier(row.courier_service)
@@ -116,7 +125,7 @@ export async function POST(request: NextRequest) {
     }
     const { clients, ...order } = matches[0]
     return NextResponse.json(
-      { success: true, data: { ...order, clientName: clients.companyName } },
+      { success: true, data: { ...order, clientName: maskedMerchant(clients.companyName) } },
       { headers },
     )
   } catch {

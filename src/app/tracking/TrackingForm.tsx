@@ -8,6 +8,17 @@ import { isDelhiveryCourier } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
 import VerificationForm from './VerificationForm'
 
+// Distinguish identical masks within this page without exposing a client identifier.
+function labelMerchants(groups: TrackingGroup[]) {
+  const counts = new Map<string, number>()
+  for (const { clientName } of groups) counts.set(clientName, (counts.get(clientName) ?? 0) + 1)
+  return groups.map((group, index) =>
+    counts.get(group.clientName) === 1
+      ? group
+      : { ...group, clientName: `${group.clientName} (${index + 1})` },
+  )
+}
+
 export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp: boolean; rememberDays: number }) {
   const [verifiedUntil, setVerifiedUntil] = useState(0)
   const [remembered, setRemembered] = useState(false)
@@ -90,7 +101,7 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
         throw new Error('No orders found for this mobile number.')
       setPage(target)
       setTrackedOrder(null)
-      setGroups(matches)
+      setGroups(labelMerchants(matches))
       setSelected(matches.length === 1 ? 0 : null)
       setMore(Boolean(data.data.more))
     } catch (err) {

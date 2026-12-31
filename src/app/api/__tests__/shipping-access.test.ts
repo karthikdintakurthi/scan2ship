@@ -81,7 +81,22 @@ it('matches both identifiers when a reference is supplied and limits results to 
     { OR: [{ mobile }, { reseller_mobile: mobile }] }, { OR: [{ reference_number: 'REF42' }, { tracking_id: 'REF42' }] }
   ])
   expect(Object.keys(query.select).sort()).toEqual(['clients', 'courier_service', 'created_at', 'tracking_id', 'tracking_status'])
-  expect(await response.json()).toEqual({ success: true, data: { tracking_id: 'AWB', clientName: 'Merchant' } })
+  expect(await response.json()).toEqual({ success: true, data: { tracking_id: 'AWB', clientName: 'M••••t' } })
+})
+
+it.each([
+  [null, 'Merchant'], ['  ', 'Merchant'], ['A', 'Merchant'], ['AB', 'A••••'],
+  ['ABC', 'A••••'], ['  Test Shop  ', 'T••••p'], ['श्री स्टोर', 'श्री••••र'],
+])('masks merchant %p without exposing the account holder on public tracking', async (companyName, expected) => {
+  db.orders.findMany.mockResolvedValue([{
+    clientId: 'client', clients: { companyName, name: 'Private Owner' }, mobile: '9000000000',
+    created_at: new Date(), courier_service: 'manual', tracking_id: 'TEST',
+  }])
+  const result = await track(request({ mobile: '9000000000', view: 'orders' }))
+  const { data } = await result.json()
+  expect(data.ordersByClient[0].clientName).toBe(expected)
+  expect(JSON.stringify(data)).not.toContain('Private Owner')
+  expect(db.orders.findMany.mock.calls[0][0].select.clients.select).toEqual({ companyName: true })
 })
 
 it('checks child access before editing and never accepts a different waybill or pickup', async () => {
@@ -172,11 +187,12 @@ it('groups public tracking by merchant without returning private order or contac
   db.orders.findMany.mockResolvedValue([
     row,
     { ...row, id: 43, mobile: '9888888888', courier_service: 'DTDC_COD', tracking_id: ' ABC123 ' },
-    { ...row, clientId: 'd', clients: { companyName: 'Other' } },
+    { ...row, clientId: 'd', clients: { companyName: 'Second Shop' } },
   ])
   const result = await track(request({ mobile, view: 'orders' }))
   const { data } = await result.json()
   expect(data.ordersByClient).toHaveLength(2)
+  expect(data.ordersByClient.map((group: { clientName: string }) => group.clientName)).toEqual(['S••••p', 'S••••p'])
   expect(data.ordersByClient[0].orders.map((o: { search_type: string }) => o.search_type)).toEqual([
     'customer',
     'reseller',
@@ -192,7 +208,7 @@ it('groups public tracking by merchant without returning private order or contac
     'tracking_id',
     'tracking_status',
   ])
-  expect(JSON.stringify(data)).not.toMatch(/private|9000000000|9888888888|clientId/)
+  expect(JSON.stringify(data)).not.toMatch(/Shop|private|9000000000|9888888888|clientId/)
   expect(db.orders.findMany.mock.calls[0][0].where.OR).toEqual([
     { mobile: { in: expect.arrayContaining([mobile]) } },
     { reseller_mobile: { in: expect.arrayContaining([mobile]) } },
