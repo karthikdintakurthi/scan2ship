@@ -17,6 +17,7 @@ async function run() {
     WA_ENABLED: 'false',
   })
   delete process.env.TRACKING_OTP_ENABLED
+  delete process.env.TRACKING_OTP_REMEMBER_DAYS
   const apiKey = randomUUID()
   const sends: { numbers: string; variables_values: string }[] = []
   let provider = 'accepted'
@@ -48,8 +49,8 @@ async function run() {
   }
   const send = (number = mobile, headers = {}) =>
     otp(post({ action: 'send', mobile: number }, '', '/otp', headers))
-  const verify = (challenge: string, code: string, number = mobile) =>
-    otp(post({ action: 'verify', mobile: number, challenge, code }, '', '/otp'))
+  const verify = (challenge: string, code: string, number = mobile, remember?: unknown) =>
+    otp(post({ action: 'verify', mobile: number, challenge, code, remember }, '', '/otp'))
   const lookup = (number = mobile, cookie = '', params: object = { view: 'orders' }) =>
     track(post({ mobile: number, ...params }, cookie))
   const expireCooldown = () =>
@@ -169,6 +170,7 @@ async function run() {
     assert.match(raw, /HttpOnly/i)
     assert.match(raw, /SameSite=Strict/i)
     assert.match(raw, /Path=\/api\/tracking/)
+    assert.match(raw, /Max-Age=600\b/i)
     const cookie = raw.split(';')[0]
     assert.deepEqual(await result.json(), { verified: true, expiresIn: 600 })
     assert.equal((await lookup(mobile, cookie + 'a')).status, 401)
@@ -178,10 +180,44 @@ async function run() {
     const grouped = await (await lookup('+91 ' + mobile, cookie)).json()
     assert.equal(grouped.data.ordersByClient[0].orders[0].tracking_id, 'TEST123')
     assert.equal((await lookup(mobile, cookie, { view: 'orders', page: 2 })).status, 404)
-    const res = await (await send(reseller)).json()
-    const resCookie = (await verify(res.challenge, sends.at(-1)!.variables_values, reseller)).headers
-      .get('set-cookie')!
-      .split(';')[0]
+    // The same number is already at its paid send cap. A valid cookie still works.
+    const short = await send(mobile, { cookie })
+    assert.equal((await short.json()).verified, true)
+    assert.equal(short.headers.get('set-cookie'), null)
+    const res = await (await send(reseller, { cookie })).json()
+    assert(res.challenge)
+    const remembered = await verify(res.challenge, sends.at(-1)!.variables_values, reseller, true)
+    assert.deepEqual(await remembered.json(), { verified: true, expiresIn: 30 * 86400 })
+    const longCookie = remembered.headers.get('set-cookie')!
+    assert.match(longCookie, /Max-Age=2592000\b/i)
+    assert.match(longCookie, /HttpOnly/i)
+    assert.match(longCookie, /SameSite=Strict/i)
+    assert.match(longCookie, /Path=\/api\/tracking/)
+    const resCookie = longCookie.split(';')[0]
+    assert.match(resCookie, /^s2s-tracking=[a-f0-9]{64}$/)
+    const where = { challenge: res.challenge }
+    const grant = await prisma.tracking_otp.findFirstOrThrow({ where })
+    assert(grant.sessionExpires!.getTime() > Date.now() + 29 * 86400000)
+    assert.notEqual(grant.sessionHash, resCookie.split('=')[1])
+    assert.equal(grant.codeHash, null)
+    const ends = new Date(Date.now() + 3600000)
+    await prisma.tracking_otp.updateMany({ where, data: { sessionExpires: ends, expiresAt: new Date(0) } })
+    const before = await prisma.rate_limits.findUniqueOrThrow({ where: { key: 'tracking-otp:all' } })
+    for (const number of [reseller, '+91 ' + reseller, '0' + reseller]) {
+      const resumed = await send(number, { cookie: resCookie })
+      const data = await resumed.json()
+      assert.equal(data.verified, true)
+      assert(data.expiresIn > 3500 && data.expiresIn <= 3600)
+      assert.equal(resumed.headers.get('set-cookie'), null)
+      assert.match(resumed.headers.get('cache-control')!, /no-store/)
+    }
+    assert.equal((await prisma.tracking_otp.findFirstOrThrow({ where })).sessionExpires?.getTime(), ends.getTime())
+    assert.deepEqual(await prisma.rate_limits.findUniqueOrThrow({ where: { key: 'tracking-otp:all' } }), before)
+    assert.equal(sends.length, 5)
+    assert.equal((await lookup(mobile, resCookie)).status, 401)
+    assert.equal((await send(reseller)).status, 429)
+    assert.equal((await send(reseller, { cookie: 's2s-tracking=' + 'a'.repeat(64) })).status, 429)
+    console.log('PASS remembered browser, mobile binding, fixed expiry and no paid sends or quota use on return')
     const groups = await (await lookup(reseller, resCookie)).json()
     assert.equal(groups.data.ordersByClient[0].orders[0].search_type, 'reseller')
     const forget = await otp(post({ action: 'forget', mobile: reseller }, resCookie, '/otp'))
@@ -200,7 +236,11 @@ async function run() {
       assert.equal(failure.status, 503)
       assert.deepEqual(Object.keys(await failure.json()), ['error'])
     }
-    assert.equal(await prisma.tracking_otp.count(), 2)
+    // Cleanup removes the forgotten reseller's expired challenge, and neither
+    // rejected send should leave a new challenge behind.
+    assert.deepEqual(await prisma.tracking_otp.findMany({ select: { challenge: true } }), [
+      { challenge: fourth.challenge },
+    ])
     assert.equal(sends.length, 7)
     await prisma.rate_limits.updateMany({
       where: { key: { startsWith: 'tracking-otp:ip:' } },
@@ -210,6 +250,27 @@ async function run() {
     await prisma.rate_limits.updateMany({ where: { key: 'tracking-otp:all' }, data: { count: 100 } })
     assert.equal((await send('9000000005', { 'x-real-ip': '192.0.2.2' })).status, 429)
     assert.equal(sends.length, 7)
+    // A fresh browser can only replace the existing grant by verifying a new code.
+    await prisma.rate_limits.updateMany({
+      where: { key: { startsWith: 'tracking-otp:' } }, data: { expiresAt: new Date(0) },
+    })
+    provider = 'accepted'
+    const next = await (await send(reseller, { cookie: resCookie })).json()
+    assert(next.challenge)
+    const firstBrowser = await verify(next.challenge, sends.at(-1)!.variables_values, reseller, true)
+    const firstCookie = firstBrowser.headers.get('set-cookie')!.split(';')[0]
+    await expireCooldown()
+    const replacement = await (await send(reseller)).json()
+    assert.equal((await lookup(reseller, firstCookie)).status, 200)
+    const secondBrowser = await verify(replacement.challenge, sends.at(-1)!.variables_values, reseller, 'true')
+    assert.match(secondBrowser.headers.get('set-cookie')!, /Max-Age=600\b/i)
+    assert.equal((await lookup(reseller, firstCookie)).status, 401)
+    const replacedCookie = secondBrowser.headers.get('set-cookie')!.split(';')[0]
+    assert.equal((await lookup(reseller, replacedCookie)).status, 200)
+    await prisma.tracking_otp.updateMany({ data: { sessionExpires: new Date(0) } })
+    await expireCooldown()
+    assert((await (await send(reseller, { cookie: replacedCookie })).json()).challenge)
+    console.log('PASS revoked or expired browser requests OTP, explicit opt-in only, new verification replaces old grant')
     process.env.TRACKING_OTP_ENABLED = 'false'
     assert.equal((await verify(fourth.challenge, first)).status, 404)
     assert.equal((await lookup()).status, 200)

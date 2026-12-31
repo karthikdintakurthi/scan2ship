@@ -1,14 +1,16 @@
 'use client'
 
 import { trackingMobile, courierLink, type TrackingGroup } from '@/lib/tracking-mobile'
+import { sessionSeconds } from '@/lib/tracking-otp-config'
 import { useCallback, useEffect, useState } from 'react'
 import TrackingModal from '@/components/TrackingModal'
 import { isDelhiveryCourier } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
 import VerificationForm from './VerificationForm'
 
-export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
+export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp: boolean; rememberDays: number }) {
   const [verifiedUntil, setVerifiedUntil] = useState(0)
+  const [remembered, setRemembered] = useState(false)
   const [mobile, setMobile] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -39,9 +41,15 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
 
   useEffect(() => {
     if (!verifiedUntil) return
-    const timeout = window.setTimeout(expireVerification, Math.max(0, verifiedUntil - Date.now()))
+    const timeout = window.setTimeout(() => {
+      if (!remembered) return expireVerification()
+      // Hide an unattended order list without revoking the browser's longer grant.
+      setVerifiedUntil(0)
+      setMobile('')
+      clear()
+    }, Math.max(0, verifiedUntil - Date.now()))
     return () => window.clearTimeout(timeout)
-  }, [verifiedUntil, expireVerification])
+  }, [verifiedUntil, remembered, expireVerification, clear])
 
   const search = async (target = 1, deadline = verifiedUntil) => {
     const number = trackingMobile(mobile)
@@ -146,12 +154,15 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
           {requireOtp && !verifiedUntil ? (
             <VerificationForm
               mobile={mobile}
+              rememberDays={rememberDays}
               changeMobile={(value) => {
                 setMobile(value)
                 clear()
               }}
               onVerified={(seconds) => {
-                const deadline = Date.now() + seconds * 1000
+                // Keep the display window short, even for a 30-day browser cookie.
+                const deadline = Date.now() + Math.min(seconds, sessionSeconds) * 1000
+                setRemembered(seconds > sessionSeconds)
                 setVerifiedUntil(deadline)
                 void search(1, deadline)
               }}
@@ -161,6 +172,7 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <span className="flex-1 text-gray-800">
                 Verified <strong>+91 {trackingMobile(mobile)}</strong>
+                {remembered && <span className="block text-xs text-gray-600">Remembered on this browser</span>}
               </span>
               <button
                 type="button"
@@ -168,7 +180,7 @@ export default function TrackingForm({ requireOtp }: { requireOtp: boolean }) {
                 disabled={loading}
                 onClick={() => void changeNumber()}
               >
-                Change number
+                {remembered ? 'Forget this device' : 'Change number'}
               </button>
               <button
                 type="button"

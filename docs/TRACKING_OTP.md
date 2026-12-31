@@ -18,6 +18,7 @@ For `TRACKING_OTP_PROVIDER=meta`, follow [Direct Meta notifications](DIRECT_META
 | `TRACKING_OTP_MESSAGE_ID` | Fast2SMS Message ID for `otp`. The Meta template ID and shipment template `57381` are invalid here. |
 | `TRACKING_OTP_SECRET` | Dedicated random secret, generated once per environment with `openssl rand -hex 32`. Rotating it invalidates outstanding codes and sessions. |
 | `TRACKING_OTP_ENABLED` | Defaults to `false`. Set to `true` and redeploy only when ready for live messages. |
+| `TRACKING_OTP_REMEMBER_DAYS` | Optional. Defaults to 30. Set to 1–30 whole days to offer browser remembering. Zero or invalid values disable new long sessions. Existing sessions retain their original expiry. |
 
 Test delivery in a restricted environment with an authorized recipient before enabling public access. Confirm the code arrives, verification opens the right merchant list or orders and a different number requires verification again. Provider acceptance alone does not confirm delivery.
 
@@ -25,10 +26,11 @@ Test delivery in a restricted environment with an authorized recipient before en
 
 ## Behaviour and costs
 
-- A visitor explicitly requests a WhatsApp code. Requests can incur charges even for numbers without orders. No order search runs before verification. There is no automatic retry or SMS fallback.
+- Visitors enter their mobile number and select **Track Orders**. The server checks the saved cookie for that number before reserving a send. Valid sessions skip the WhatsApp message and its send limits. Otherwise a code request can incur charges even for numbers without orders. No order search runs before verification. There is no automatic retry or SMS fallback.
 - Codes expire after five minutes and allow five attempts. Successful verification consumes the code. An accepted resend replaces the previous code.
 - Send limits are one request per minute and four per hour per number, twelve per ten minutes per IP and one hundred per hour across the deployment's database. Failed provider calls also use capacity.
-- Verification grants access for ten minutes to one number via an HTTP-only cookie. Pagination reuses this access. Changing the number after verification revokes access. Reloading the page starts the form again.
+- Verification creates a ten-minute HTTP-only cookie by default. Selecting **Remember this browser** at code entry extends the grant to a fixed 30 days by default. Reopening tracking on the same site requires entering the same number. Returning visits never extend the grant. Only use this on a private device, since anyone with that browser and number can see orders.
+- The page clears visible orders after ten minutes or when verification expires, whichever comes first. **Forget this device** or **Change number** ends the active grant and clears the cookie. Clearing cookies also removes browser access. Verifying the same number in another browser replaces its previous grant. An unverified send cannot revoke an existing grant.
 - The app stores keyed hashes for numbers, codes and session tokens in the OTP table. Subsequent sends clean up expired rows. No worker is required.
 
 ## Local checks

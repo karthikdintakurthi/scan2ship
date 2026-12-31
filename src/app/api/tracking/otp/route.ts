@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 import { trackingMobile } from '@/lib/tracking-mobile'
-import { sessionSeconds, trackingCookie, trackingOtpEnabled } from '@/lib/tracking-otp-config'
-import { forgetTrackingMobile, requestTrackingCode, SendLimit, verifyTrackingCode } from '@/lib/tracking-otp'
+import { trackingCookie, trackingOtpEnabled } from '@/lib/tracking-otp-config'
+import { forgetTrackingMobile, remainingTrackingSeconds, requestTrackingCode, SendLimit, verifyTrackingCode } from '@/lib/tracking-otp'
 
 const json = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -34,6 +34,9 @@ export async function POST(request: NextRequest) {
       return response
     }
     if (body.action === 'send') {
+      // A valid grant skips both the paid send and its counters. Never renew it on use.
+      const expiresIn = await remainingTrackingSeconds(request, mobile)
+      if (expiresIn > 0) return json({ verified: true, expiresIn })
       const ip =
         request.headers.get('x-vercel-forwarded-for')?.split(',')[0].trim() ||
         request.headers.get('x-real-ip') ||
@@ -49,15 +52,15 @@ export async function POST(request: NextRequest) {
       !/^\d{6}$/.test(body.code)
     )
       return json({ error: 'Enter the six-digit code from WhatsApp.' }, 400)
-    const token = await verifyTrackingCode(mobile, body.challenge, body.code)
-    if (!token) return json({ error: 'Invalid or expired code. Try again or request a new code.' }, 400)
-    const response = json({ verified: true, expiresIn: sessionSeconds })
-    response.cookies.set(trackingCookie, token, {
+    const session = await verifyTrackingCode(mobile, body.challenge, body.code, body.remember === true)
+    if (!session) return json({ error: 'Invalid or expired code. Try again or request a new code.' }, 400)
+    const response = json({ verified: true, expiresIn: session.expiresIn })
+    response.cookies.set(trackingCookie, session.token, {
       path: '/api/tracking',
       httpOnly: true,
       sameSite: 'strict',
       secure: process.env.NODE_ENV === 'production',
-      maxAge: sessionSeconds,
+      maxAge: session.expiresIn,
     })
     return response
   } catch (error) {

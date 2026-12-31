@@ -5,7 +5,7 @@ import { sendMetaTemplate, templateConfig } from './whatsapp/customer-templates'
 import { acceptTemplate } from './whatsapp/template-receipts'
 import { openKey } from '@/lib/fast2sms/credentials'
 import { messageId as shipmentTemplate, sendTemplate } from '@/lib/fast2sms/template'
-import { trackingCookie, sessionSeconds, codeSeconds, cooldown, maxAttempts } from './tracking-otp-config'
+import { trackingCookie, sessionSeconds, trackingRememberDays, codeSeconds, cooldown, maxAttempts } from './tracking-otp-config'
 
 function digest(...parts: string[]) {
   const secret = process.env.TRACKING_OTP_SECRET
@@ -19,13 +19,19 @@ function sessionFilter(request: NextRequest, mobile: string) {
   return { mobileHash: digest('mobile', mobile), sessionHash: digest('session', mobile, token) }
 }
 
-export async function verifiedTrackingMobile(request: NextRequest, mobile: string) {
+export async function remainingTrackingSeconds(request: NextRequest, mobile: string) {
   const session = sessionFilter(request, mobile)
-  if (!session) return false
-  return !!(await prisma.tracking_otp.findFirst({
+  if (!session) return 0
+  const row = await prisma.tracking_otp.findFirst({
     where: { ...session, sessionExpires: { gt: new Date() } },
-    select: { mobileHash: true },
-  }))
+    select: { sessionExpires: true },
+  })
+  if (!row?.sessionExpires) return 0
+  return Math.max(0, Math.ceil((row.sessionExpires.getTime() - Date.now()) / 1000))
+}
+
+export async function verifiedTrackingMobile(request: NextRequest, mobile: string) {
+  return (await remainingTrackingSeconds(request, mobile)) > 0
 }
 
 export async function forgetTrackingMobile(request: NextRequest, mobile: string) {
@@ -134,7 +140,9 @@ export async function requestTrackingCode(mobile: string, ip: string) {
   return { challenge, retryAfter: cooldown, expiresIn: codeSeconds }
 }
 
-export async function verifyTrackingCode(mobile: string, challenge: string, code: string) {
+export async function verifyTrackingCode(mobile: string, challenge: string, code: string, remember = false) {
+  const days = remember ? trackingRememberDays() : 0
+  const expiresIn = days ? days * 86400 : sessionSeconds
   const token = randomBytes(32).toString('hex')
   const current = {
     mobileHash: digest('mobile', mobile),
@@ -149,10 +157,10 @@ export async function verifyTrackingCode(mobile: string, challenge: string, code
     data: {
       codeHash: null,
       sessionHash: digest('session', mobile, token),
-      sessionExpires: new Date(Date.now() + sessionSeconds * 1000),
+      sessionExpires: new Date(Date.now() + expiresIn * 1000),
     },
   })
-  if (verified.count === 1) return token
+  if (verified.count === 1) return { token, expiresIn }
   await prisma.tracking_otp.updateMany({
     where: { ...current, codeHash: { not: null } },
     data: { attempts: { increment: 1 } },

@@ -6,14 +6,16 @@ import { trackingMobile } from '@/lib/tracking-mobile'
 
 type Props = {
   mobile: string
+  rememberDays: number
   changeMobile: (value: string) => void
   onVerified: (seconds: number) => void
   onError: (message: string) => void
 }
 
-export default function VerificationForm({ mobile, changeMobile, onVerified, onError }: Props) {
+export default function VerificationForm({ mobile, rememberDays, changeMobile, onVerified, onError }: Props) {
   const [challenge, setChallenge] = useState('')
   const [code, setCode] = useState('')
+  const [remember, setRemember] = useState(false)
   const [busy, setBusy] = useState<'send' | 'verify' | null>(null)
   const [wait, setWait] = useState(0)
   const [validMinutes, setValidMinutes] = useState(0)
@@ -37,7 +39,11 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         cache: 'no-store',
-        body: JSON.stringify({ mobile: number, action, ...(action === 'verify' && { challenge, code }) }),
+        body: JSON.stringify({
+          mobile: number,
+          action,
+          ...(action === 'verify' && { challenge, code, ...(remember && { remember: true }) }),
+        }),
       })
       const data = await response.json().catch(() => null)
       if (data?.retryAfter > 0) setWait(data.retryAfter)
@@ -45,12 +51,12 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         onError(data?.error || 'Unable to verify your number. Please try again.')
         return
       }
-      if (action === 'send' && data?.challenge) {
+      if (data?.verified === true && Number.isFinite(data.expiresIn) && data.expiresIn > 0) {
+        onVerified(data.expiresIn)
+      } else if (action === 'send' && data?.challenge) {
         setChallenge(data.challenge)
         setCode('')
         setValidMinutes(data.expiresIn / 60)
-      } else if (action === 'verify' && data?.verified && data.expiresIn > 0) {
-        onVerified(data.expiresIn)
       } else {
         onError('Unable to verify your number. Please try again.')
       }
@@ -81,7 +87,7 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         )}
         <div role="status" aria-atomic="true">
           <h3 className="font-semibold">
-            {challenge ? 'OTP sent on WhatsApp' : 'WhatsApp OTP required for tracking'}
+            {challenge ? 'OTP sent on WhatsApp' : 'WhatsApp verification for tracking'}
           </h3>
           <p className="mt-1 text-sm leading-5">
             {challenge ? (
@@ -89,7 +95,7 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
                 Enter it below within {validMinutes} minutes. Never share your OTP.</>
             ) : (
               <>Enter the customer or reseller mobile number used for the order.
-                We’ll send a six-digit one-time password (OTP) to that number on WhatsApp.</>
+                If this browser is already verified for that number, your orders will open without another OTP.</>
             )}
           </p>
         </div>
@@ -116,7 +122,7 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
             />
           </div>
           <p className="text-sm text-gray-600">
-            By requesting a code, you agree to receive a verification message on WhatsApp.
+            By selecting Track Orders, you agree to receive a six-digit OTP on WhatsApp if verification is needed.
           </p>
         </>
       ) : (
@@ -132,6 +138,7 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
               onClick={() => {
                 setChallenge('')
                 setCode('')
+                setRemember(false)
                 setWait(0)
                 changeMobile('')
               }}
@@ -170,6 +177,24 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
               </button>
             </div>
           </div>
+          {rememberDays > 0 && (
+            <div className="rounded-lg border border-gray-200 p-3 text-sm">
+              <label className="flex cursor-pointer items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-blue-600"
+                  checked={remember}
+                  disabled={!!busy}
+                  aria-describedby="remember-warning"
+                  onChange={e => setRemember(e.target.checked)}
+                />
+                Remember this browser for {rememberDays} {rememberDays === 1 ? 'day' : 'days'}
+              </label>
+              <p id="remember-warning" className="mt-1 pl-6 text-gray-600">
+                Only on a private device. Anyone using this browser with your number can view your orders.
+              </p>
+            </div>
+          )}
         </>
       )}
       <button
@@ -178,14 +203,14 @@ export default function VerificationForm({ mobile, changeMobile, onVerified, onE
         className="w-full rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 disabled:opacity-60"
       >
         {busy === 'send'
-          ? 'Sending OTP…'
+          ? challenge ? 'Sending OTP…' : 'Checking verification…'
           : busy === 'verify'
             ? 'Verifying…'
             : challenge
               ? 'Verify and track orders'
               : wait
                 ? `Try again in ${wait}s`
-                : 'Send OTP on WhatsApp'}
+                : 'Track Orders'}
       </button>
     </form>
   )

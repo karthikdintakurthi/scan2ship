@@ -37,6 +37,7 @@ async function run() {
     WA_SHIPMENT_LANGUAGE: 'en_US',
     TRACKING_OTP_PROVIDER: 'meta',
     TRACKING_OTP_ENABLED: 'true',
+    TRACKING_OTP_REMEMBER_DAYS: '7',
     TRACKING_OTP_SECRET: randomUUID(),
   })
   const { prisma } = await import('../src/lib/prisma')
@@ -179,8 +180,14 @@ async function run() {
     await callback(messageId, 'delivered')
     await callback(messageId, 'sent')
     assert.equal((await receipts.findFirstOrThrow()).state, 'delivered')
-    const verify = () => otp(post('/api/tracking/otp', { action: 'verify', challenge, mobile, code }))
-    assert.equal((await verify()).status, 200)
+    const verify = () => otp(post('/api/tracking/otp', { action: 'verify', challenge, mobile, code, remember: true }))
+    const verified = await verify()
+    assert.equal(verified.status, 200)
+    assert.match(verified.headers.get('set-cookie')!, /Max-Age=604800\b/i)
+    const cookie = verified.headers.get('set-cookie')!.split(';')[0]
+    const revisit = await otp(post('/api/tracking/otp', { action: 'send', mobile }, { cookie }))
+    assert.equal((await revisit.json()).verified, true)
+    assert.equal(requests.length, 1)
     assert.equal((await verify()).status, 400)
     await prisma.whatsapp_settings.create({
       data: {
