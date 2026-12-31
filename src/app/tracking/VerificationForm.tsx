@@ -15,7 +15,7 @@ type Props = {
 export default function VerificationForm({ mobile, rememberDays, changeMobile, onVerified, onError }: Props) {
   const [challenge, setChallenge] = useState('')
   const [code, setCode] = useState('')
-  const [remember, setRemember] = useState(false)
+  const [remember, setRemember] = useState(rememberDays > 0)
   const [busy, setBusy] = useState<'send' | 'verify' | null>(null)
   const [wait, setWait] = useState(0)
   const [validMinutes, setValidMinutes] = useState(0)
@@ -138,7 +138,7 @@ export default function VerificationForm({ mobile, rememberDays, changeMobile, o
               onClick={() => {
                 setChallenge('')
                 setCode('')
-                setRemember(false)
+                setRemember(rememberDays > 0)
                 setWait(0)
                 changeMobile('')
               }}
@@ -191,7 +191,7 @@ export default function VerificationForm({ mobile, rememberDays, changeMobile, o
                 Remember this browser for {rememberDays} {rememberDays === 1 ? 'day' : 'days'}
               </label>
               <p id="remember-warning" className="mt-1 pl-6 text-gray-600">
-                Only on a private device. Anyone using this browser with your number can view your orders.
+                Uncheck this on a shared device. Anyone using this browser with your number can view your orders.
               </p>
             </div>
           )}

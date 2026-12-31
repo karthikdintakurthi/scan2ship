@@ -82,7 +82,7 @@ it('only requests orders after verification and asks again if the session expire
     3,
     '/api/tracking/otp',
     expect.objectContaining({
-      body: JSON.stringify({ mobile, action: 'verify', challenge: 'first', code: '012345' }),
+      body: JSON.stringify({ mobile, action: 'verify', challenge: 'first', code: '012345', remember: true }),
     }),
   )
   expect(fetch).toHaveBeenNthCalledWith(
@@ -122,7 +122,7 @@ it('shows a delivery failure without performing an unverified search', async () 
   expect(screen.queryByLabelText('WhatsApp verification code')).toBeNull()
 })
 
-it('resets the code on resend, verifies the new challenge and ends the session on number change', async () => {
+it('keeps the short-session choice on resend and ends the session on number change', async () => {
   response({ ...start, retryAfter: 0 })
   response({ ...start, challenge: 'second' })
   response(verified)
@@ -130,7 +130,9 @@ it('resets the code on resend, verifies the new challenge and ends the session o
   response({ verified: false })
   const user = await submitNumber()
   await user.type(await screen.findByLabelText('WhatsApp verification code'), '121212')
+  await user.click(screen.getByRole('checkbox'))
   await user.click(screen.getByText('Resend code'))
+  expect(screen.getByRole('checkbox')).not.toBeChecked()
   const input = screen.getByLabelText('WhatsApp verification code')
   expect(input).toHaveValue('')
   await user.type(input, '987654')
@@ -152,15 +154,14 @@ it('resets the code on resend, verifies the new challenge and ends the session o
   )
 })
 
-it('opts in only during verification and lets the customer forget this browser', async () => {
+it('remembers the browser for 30 days by default and lets the customer forget it', async () => {
   response(start)
   response({ verified: true, expiresIn: 30 * 86400 })
   response(orders)
   response({ verified: false })
   const user = await submitNumber()
   const remember = await screen.findByRole('checkbox', { name: 'Remember this browser for 30 days' })
-  expect(remember).not.toBeChecked()
-  await user.click(remember)
+  expect(remember).toBeChecked()
   await user.type(screen.getByLabelText('WhatsApp verification code'), '123456')
   await user.click(screen.getByText('Verify and track orders'))
   expect(await screen.findByText('TEST123')).toBeInTheDocument()
@@ -195,7 +196,7 @@ it('opens orders directly on a valid cookie and clears the display after ten min
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('clears opt-in when changing numbers and uses the configured window', async () => {
+it('restores the configured default when changing numbers', async () => {
   process.env.TRACKING_OTP_REMEMBER_DAYS = '7'
   response(start)
   response({ ...start, challenge: 'second' })
@@ -204,13 +205,18 @@ it('clears opt-in when changing numbers and uses the configured window', async (
   await user.click(screen.getByText('Change number'))
   await user.type(screen.getByLabelText('Mobile Number'), '9000000002')
   await user.click(screen.getByRole('button', { name: 'Track Orders' }))
-  expect(await screen.findByRole('checkbox')).not.toBeChecked()
+  expect(await screen.findByRole('checkbox')).toBeChecked()
 })
 
 it.each(['0', '-1', '31', 'abc'])('keeps short sessions only for a disabled or invalid duration %s', async days => {
   process.env.TRACKING_OTP_REMEMBER_DAYS = days
   response(start)
-  await submitNumber()
+  response(verified)
+  response(orders)
+  const user = await submitNumber()
   expect(await screen.findByLabelText('WhatsApp verification code')).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).toBeNull()
+  await user.type(screen.getByLabelText('WhatsApp verification code'), '123456')
+  await user.click(screen.getByText('Verify and track orders'))
+  expect(JSON.parse(jest.mocked(fetch).mock.calls[1][1]?.body as string)).not.toHaveProperty('remember')
 })
