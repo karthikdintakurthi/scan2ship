@@ -86,7 +86,7 @@ WhatsApp confirmations include the order ID, any supplied reference, courier and
 | WA_TOKEN | Temporary test access token, then a dedicated system-user token for production |
 | WA_VAULT | Independent 32-byte encryption key encoded as 64 hex characters. Generate privately with openssl rand -hex 32 and keep a recovery copy. |
 | WA_SUPPORT | Monitored support contact or link used in HELP and exception messages |
-| OPENAI_API_KEY, WA_MODEL | Existing OpenAI integration, optional model override. Default gpt-4o-mini. |
+| OPENAI_API_KEY, WA_MODEL | Existing OpenAI integration. Text defaults to gpt-4o-mini and accepts the WA_MODEL override. Photos use gpt-4o as in Create Order. |
 | DATABASE_URL, ENCRYPTION_KEY | Shared deployment database and existing application key for carrier credentials |
 
 Keep credentials in the host secret store. The app secret, callback verification string, access token and data encryption key are different values. Never regenerate the vault key to troubleshoot delivery. Protect database backups. Disable body, authorization header and query string logging on the callback.
@@ -102,13 +102,19 @@ Keep credentials in the host secret store. The app secret, callback verification
 
 See Meta's [webhook setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint), [sender identifiers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids), [account subscriptions](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-account/subscribed-apps-api) and [messaging policy](https://business.whatsapp.com/policy).
 
+## Photos and screenshots
+
+Send one Indian delivery address per photo or screenshot to the orders number. JPG and PNG files up to 5 MB are supported as photos or document attachments. Crop out unrelated conversations and other recipients. Include labelled fields such as the order reference or packing list in the caption if needed. An unquoted image starts a separate request. Reply to the bot's question to complete an existing request.
+
+The worker uses the orders token and phone ID to [retrieve the media URL](https://www.postman.com/meta/whatsapp-business-platform/request/ptjyi84/retrieve-media-url) and [download the file](https://www.postman.com/meta/whatsapp-business-platform/request/zsq66eh/download-media). It sends the image and caption to OpenAI for extraction. The encrypted inbox stores the media identifier and caption. The download URL and image bytes stay out of the database and queue. If the image is unreadable, expired or ambiguous, send one clearer image or type the address.
+
 ## Pilot and staff workflow
 
 - As a master admin, open System Settings → Client Management → Configure for the selected company, then WhatsApp settings. The Client Configurations list also links to this section. Only master admins can read or change the WhatsApp configuration and manage linked numbers. Enable WhatsApp orders and save the client defaults. Verify product, item count, value and weight in Client Settings. Select the courier and pickup or leave them unset to use an available default or ask. Child users must have pickup access. Duplicate pickup values are excluded.
 - Link a user and enter their international WhatsApp number. Privately provide the one-time VERIFY message to that staff member. They send it to Scan2Ship within 15 minutes. When Meta hides the phone, the code binds the business-scoped identity. Only share it with the designated user. Revoke and relink to change ownership.
 - Send one synthetic Indian destination per text. Try a missing PIN and use WhatsApp Reply to send only the PIN. Check that no order is created until confirmation in review mode. Try two incomplete orders and select the correct one. Verify ownership, pickup, wallet, View Orders source filter, label and courier outcome. A manual courier saves an order with tracking pending.
 - Staff can use HELP, PENDING, STATUS, RESUME, CANCEL and CONFIRM with the WA reference. Prefix a new address with NEW if needed. Corrections apply before booking. Quoted replies and button choices are scoped to the sender. The dashboard can finish the same request. Client admins can view and process their company’s WhatsApp orders. Other staff see their own requests. Editing a single order leaves the saved defaults unchanged.
-- Successful AI extraction and final order each use the existing base credit cost once. A successful extraction can incur its credit even if the request is later cancelled. Recharges require RESUME. Automatic booking needs both client and sender permission. Keep it off until real pilot outcomes have been checked.
+- Successful extraction costs 1 credit for a text request or 2 for an image request. The caption and follow-ups on that request add no separate text charge. Order creation costs 1 more credit. A successful extraction can incur its charge even if the request is later cancelled. Recharges require RESUME. Automatic booking needs both client and sender permission. Keep it off until real pilot outcomes have been checked.
 - Only staff receive replies. No customer messages or proactive reminders. Outside the 24-hour service window the worker records window_closed. A fresh inbound message allows a response. Pending requests expire after seven days. The worker removes processed message history and clears closed draft details after four weeks. Normal orders, sender mappings and unresolved bookings remain. Document data processing by Meta, OpenAI and couriers before live use.
 
 ## Operations and rollback

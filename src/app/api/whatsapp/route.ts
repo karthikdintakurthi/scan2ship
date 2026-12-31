@@ -93,12 +93,10 @@ async function handle(req: NextRequest) {
           warning: d._review,
         }
       }),
-      history: history.reverse().map(({ direction, state, payload, id }) => ({
-        direction,
-        state,
-        id,
-        text: open<Envelope>(payload).text,
-      })),
+      history: history.reverse().map(({ direction, state, payload, id }) => {
+        const message = open<Envelope>(payload)
+        return { direction, state, id, text: message.image ? ('[Image] ' + message.text).trim() : message.text }
+      }),
     })
   }
   if (!req.headers.get('authorization')?.startsWith('Bearer ')) return fail('Sign in again', 401)

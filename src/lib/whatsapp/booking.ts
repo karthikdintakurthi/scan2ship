@@ -152,7 +152,7 @@ export async function book(m: Message, c: Context) {
           d.reseller_mobile ||
           (fallback && c.rules.reseller_mobile?.mode !== 'optional' ? c.client.phone : null),
         dtdcProduction: courier === 'dtdc_api' ? d._dtdc === 'live' : undefined,
-        creationPattern: 'whatsapp_text',
+        creationPattern: d._source === 'image' ? 'image_ai' : 'whatsapp_text',
       },
       key,
     )

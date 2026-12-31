@@ -10,6 +10,7 @@ import { prisma } from '@/lib/prisma'
 import { notificationRoute } from './customer-templates'
 import { recordTemplateStatus, type TemplateStatus } from './template-receipts'
 import type { Prisma } from '@prisma/client'
+import type { OrderImage } from './media'
 
 export function enabled() {
   return process.env.WA_ENABLED === 'true'
@@ -51,6 +52,7 @@ export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 export type Choice = { id: string; title: string }
 export type Envelope = {
   text: string
+  image?: OrderImage
   choices?: Choice[]
   feedback?: string
   action?: string
@@ -75,6 +77,7 @@ export async function reply(
   })
 }
 
+type Attachment = { id?: string; caption?: string; mime_type?: string; sha256?: string }
 type Incoming = {
   from?: string
   from_user_id?: string
@@ -82,6 +85,8 @@ type Incoming = {
   timestamp: string
   type: string
   text?: { body: string }
+  image?: Attachment
+  document?: Attachment
   interactive?: { button_reply?: Choice; list_reply?: Choice }
   context?: { id?: string }
 }
@@ -110,15 +115,22 @@ type Outcome =
   | 'before_verification' | 'inactive_user' | 'rate_limited' | 'queued'
 
 async function receive(m: Incoming, note: (outcome: Outcome) => undefined) {
-  if (!m?.id || !['interactive', 'text'].includes(m.type)) return note('unsupported_message')
+  if (!m?.id || !['interactive', 'text', 'image', 'document'].includes(m.type)) return note('unsupported_message')
   const phone = typeof m.from === 'string' && /^\d{7,15}$/.test(m.from) ? m.from : undefined
   const identity = (typeof m.from_user_id === 'string' && m.from_user_id) || undefined
   if (!phone && !identity) return note('no_sender')
   const choice =
     m.type === 'interactive' ? m.interactive?.button_reply || m.interactive?.list_reply : undefined
-  const text = m.type === 'text' ? m.text?.body?.trim() : choice?.id
+  const file = m.type === 'image' ? m.image : m.type === 'document' ? m.document : undefined
+  const image: OrderImage | undefined = file && {
+    id: typeof file.id === 'string' ? file.id : '',
+    mime: typeof file.mime_type === 'string' ? file.mime_type : '',
+    sha256: typeof file.sha256 === 'string' ? file.sha256 : undefined,
+  }
+  if (file && file.caption != null && typeof file.caption !== 'string') return note('invalid_body')
+  const text = file ? (file.caption ?? '').trim() : m.type === 'text' ? m.text?.body?.trim() : choice?.id
   const time = Number(m.timestamp) * 1000
-  if (typeof text !== 'string' || !text || text.length > 4096) return note('invalid_body')
+  if (typeof text !== 'string' || (!text && !image) || text.length > 4096) return note('invalid_body')
   if (
     !Number.isFinite(time) ||
     time > Date.now() + 60000 ||
@@ -126,7 +138,7 @@ async function receive(m: Incoming, note: (outcome: Outcome) => undefined) {
   )
     return note('invalid_time')
   const key = hash(JSON.stringify([process.env.WA_WABA_ID, process.env.WA_PHONE_ID, m.id]))
-  const verify = /^VERIFY ([a-f\d]{24})$/i.exec(text)
+  const verify = m.type === 'text' && /^VERIFY ([a-f\d]{24})$/i.exec(text)
   return prisma.$transaction(async (tx) => {
     if (await tx.whatsapp_messages.findUnique({ where: { key }, select: { id: true } })) return note('duplicate')
     if (verify) {
@@ -157,7 +169,7 @@ async function receive(m: Incoming, note: (outcome: Outcome) => undefined) {
         },
       })
       await reply(tx, sender.id, key, {
-        text: 'Your WhatsApp account is linked to Scan2Ship. Forward one address per message. Send HELP for support.',
+        text: 'Your WhatsApp account is linked to Scan2Ship. Send one address per message as text, a photo or a screenshot. Send HELP for support.',
       })
       note('verified')
       return true
@@ -207,7 +219,7 @@ async function receive(m: Incoming, note: (outcome: Outcome) => undefined) {
         direction: 'in',
         metaId: m.id,
         contextId: m.context?.id,
-        payload: seal({ text, at: time, action: choice ? 'choice' : undefined }),
+        payload: seal({ text, image, at: time, action: choice ? 'choice' : undefined }),
       },
     })
     note('queued')

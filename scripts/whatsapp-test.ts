@@ -1,5 +1,5 @@
 // Integration checks with real PostgreSQL, synthetic senders and fully stubbed network calls.
-import { randomBytes, randomUUID, createHmac } from 'node:crypto'
+import { randomBytes, randomUUID, createHash, createHmac } from 'node:crypto'
 import assert from 'node:assert/strict'
 import jwt from 'jsonwebtoken'
 import { NextRequest } from 'next/server'
@@ -63,6 +63,12 @@ async function run() {
     identityOnly = false,
     fields: Record<string, string> = {}
   const reactions: { message_id: string; emoji: string }[] = []
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', 'base64')
+  const photo = { id: '43210987', mime_type: 'image/png', sha256: createHash('sha256').update(png).digest('base64') }
+  const mediaUrl = 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=' + photo.id
+  let downloads = 0
+  let transcript = ''
+  let ambiguous = false
   let rejectBooking = false
   let rejectQuote = false
   let rejectReaction = false
@@ -108,7 +114,21 @@ async function run() {
     }
     if (String(url).includes('api.openai.com')) {
       ai++
+      const content = JSON.parse(String(init?.body)).messages[1].content
+      if (Array.isArray(content)) {
+        assert.equal(content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'))
+        assert(!String(init?.body).includes(mediaUrl))
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ fields, transcript, ambiguous }) } }] })
+      }
       return Response.json({ choices: [{ message: { content: JSON.stringify({ fields }) } }] })
+    }
+    if (String(url) === 'https://graph.facebook.com/v25.0/' + photo.id + '?phone_number_id=phone' || String(url) === mediaUrl) {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer mock')
+      assert.equal(init?.redirect, 'error')
+      assert.equal(init?.cache, 'no-store')
+      if (String(url) !== mediaUrl) return Response.json({ ...photo, url: mediaUrl, file_size: png.length })
+      downloads++
+      return new Response(png, { headers: { 'content-type': 'image/png' } })
     }
     if (String(url).includes('graph.facebook.com')) {
       if (failReply) return new Response(null, { status: 503 })
@@ -190,14 +210,17 @@ async function run() {
     from = staff,
     phoneId = 'phone',
     choice = false,
+    attachment?: 'image' | 'document',
   ) => {
     const message = {
       id: messageId,
       from_user_id: phoneOnly ? undefined : from,
       from: !identityOnly && from === staff ? phone : undefined,
       timestamp: String(Math.floor(Date.now() / 1000)),
-      type: choice ? 'interactive' : 'text',
-      ...(choice ? { interactive: { button_reply: { id: text } } } : { text: { body: text } }),
+      type: attachment || (choice ? 'interactive' : 'text'),
+      ...(attachment
+        ? { [attachment]: { ...photo, caption: text || undefined } }
+        : choice ? { interactive: { button_reply: { id: text } } } : { text: { body: text } }),
       context: context ? { id: context } : undefined,
     }
     const body = JSON.stringify({
@@ -446,6 +469,10 @@ async function run() {
   assert.equal(sent.length, 1)
   assert.equal(sent[0].quote, undefined)
   assert.equal(reactions.length, 0)
+  await post('', undefined, id(), 'unknown', 'phone', false, 'image')
+  await post('', undefined, id(), staff, 'different', false, 'image')
+  assert.equal(signals.length, 0)
+  assert.equal(downloads, 0)
   const base = { name: 'Priya', address: '123 Main road', city: 'Salem', state: 'Tamil Nadu' }
   fields = base
   const first = id()
@@ -844,6 +871,98 @@ async function run() {
   console.log(
     'PASS client policies, mandatory follow-ups, duplicate blocking, label printing and booking revalidation',
   )
+
+  // Photos, including captionless screenshots and files, use the same verified
+  // sender, order settings, pending questions and durable booking claim as text.
+  assert.equal((await manage(clientId, policy)).status, 200)
+  const startingOrders = await orders()
+  const startingBookings = bookings
+  const wallet = () => prisma.client_credits.findUniqueOrThrow({ where: { clientId } })
+  await prisma.client_credits.update({ where: { clientId }, data: { balance: 20 } })
+  const imageCharges = () => prisma.credit_transactions.findMany({
+    where: { clientId, feature: 'IMAGE_PROCESSING' }, select: { amount: true, description: true },
+  })
+  const sendPhoto = (caption = '', messageId = id(), type: 'image' | 'document' = 'image') =>
+    post(caption, undefined, messageId, staff, 'phone', false, type)
+  const photoId = id()
+  transcript = 'Priya\n123 Main Road\nSalem Tamil Nadu\n9000000031\nInvoice No: 636010'
+  fields = { ...base, mobile: '9000000031', pincode: '636010', product_details: 'invented' }
+  await sendPhoto('', photoId)
+  await sendPhoto('', photoId)
+  assert.equal(downloads, 0)
+  assert.equal(signals.length, 1)
+  await drain()
+  const photoQuestion = sent.at(-1)!
+  assert.equal(photoQuestion.quote, photoId)
+  assert.match(photoQuestion.text, /PIN/)
+  assert.match(photoQuestion.text, /Packing list/)
+  assert.match(photoQuestion.text, /Weight/)
+  assert.doesNotMatch(photoQuestion.text, /Invoice No/)
+  assert.equal(downloads, 1)
+  assert.equal((await wallet()).balance, 18)
+  assert.equal(await orders(), startingOrders)
+  const fileId = id()
+  fields = { ...base, mobile: '9000000032', pincode: '636010', courier: 'manual' }
+  transcript = 'Priya\n123 Main Road\nSalem Tamil Nadu\n9000000032\n636010'
+  await sendPhoto('Invoice No: IMG-32\nPacking list: Gold earrings\nWeight: 200 g', fileId, 'document')
+  await drain()
+  assert.equal(sent.at(-1)!.quote, fileId)
+  assert.match(sent.at(-1)!.text, /Order #/)
+  assert.equal((await wallet()).balance, 15)
+  const completedPhoto = await say('636010\nPacking list: Green saree\nWeight: 250 g', photoQuestion.id)
+  assert.equal(completedPhoto.quote, photoId)
+  assert.match(completedPhoto.text, /Order #/)
+  assert.equal((await wallet()).balance, 14)
+  assert.equal(bookings, startingBookings + 2)
+  assert.equal(await orders(), startingOrders + 2)
+  assert.equal(downloads, 2)
+  const photoOrder = await prisma.orders.findFirstOrThrow({ where: { clientId, mobile: '9000000031' } })
+  assert.equal(photoOrder.product_details, 'Green saree')
+  assert.equal(photoOrder.reference_number, '636010-9000000031')
+  const chargesForImages = await imageCharges()
+  assert.equal(chargesForImages.length, 2)
+  assert(chargesForImages.every(row => row.amount === 2 && row.description.startsWith('WhatsApp image WA')))
+  const requestForImage = await prisma.whatsapp_order_requests.findFirstOrThrow({
+    where: { clientId, orderId: photoOrder.id },
+  })
+  const imageInbox = await (await dashboard(undefined, userId, '?id=' + requestForImage.id)).json()
+  assert(imageInbox.history.some((row: { text: string }) => row.text === '[Image]'))
+  assert(!JSON.stringify(imageInbox).includes(mediaUrl) && !JSON.stringify(imageInbox).includes(png.toString('base64')))
+  ambiguous = true
+  await sendPhoto()
+  await drain()
+  assert.match(sent.at(-1)!.text, /single readable address/)
+  assert.equal((await wallet()).balance, 14)
+  assert.equal(await orders(), startingOrders + 2)
+  ambiguous = false
+  await prisma.client_credits.update({ where: { clientId }, data: { balance: 1 } })
+  const lowId = id()
+  await sendPhoto('Invoice No: IMG-33\nPacking list: Earrings\nWeight: 100 g', lowId)
+  await drain()
+  assert.match(sent.at(-1)!.text, /Recharge/)
+  assert.equal(downloads, 3)
+  await prisma.client_credits.update({ where: { clientId }, data: { balance: 20 } })
+  fields = { ...base, mobile: '9000000033', pincode: '636010' }
+  transcript = 'Priya\n123 Main Road\nSalem Tamil Nadu\n9000000033\n636010'
+  const resumedPhoto = await say('RESUME', sent.at(-1)!.id)
+  assert.match(resumedPhoto.text, /Confirm these details/)
+  assert.equal(resumedPhoto.quote, lowId)
+  assert.equal(downloads, 4)
+  assert.equal((await wallet()).balance, 18)
+  assert.match((await say('CONFIRM', resumedPhoto.id)).text, /Order #/)
+  assert.equal((await wallet()).balance, 17)
+  // With no client-specific requirements, a clear image alone can book automatically.
+  assert.equal((await manage(clientId, { ...enable, courier: 'delhivery', fieldRules: {} })).status, 200)
+  fields = { ...base, mobile: '9000000034', pincode: '636010' }
+  transcript = 'Priya\n123 Main Road\nSalem Tamil Nadu\n9000000034\n636010'
+  await sendPhoto()
+  await drain()
+  assert.match(sent.at(-1)!.text, /Order #/)
+  assert.equal(bookings, startingBookings + 4)
+  assert.equal((await wallet()).balance, 14)
+  assert.equal((await imageCharges()).length, 4)
+  assert.equal((await manage(clientId, { ...enable, fieldRules: {}, preventDuplicateReferences: false })).status, 200)
+  console.log('PASS WhatsApp photos, screenshots, captions, missing details, two concurrent drafts, ambiguity, resume and wallet')
 
   // A committed job survives a failed publish. Only authenticated cron runs can reclaim it.
   const initialReplies = sent.length

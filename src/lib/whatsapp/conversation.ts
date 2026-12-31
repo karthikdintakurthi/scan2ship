@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { CreditService } from '@/lib/credit-service'
 import { react } from './feedback'
 import { hash, open, reply, seal, type Envelope } from './meta'
+import { downloadOrderImage, InvalidImage, supportedImage, type OrderImage } from './media'
 import { extract, isAddress, missing, patch, quick, type Fields } from './fields'
 import { applyRequirements, configurable, fieldNames } from './rules'
 import { directAnswer, isPackingList, splitOrderInput, verifiedExtraction } from './order-input'
@@ -22,9 +23,14 @@ export async function finish(tx: Prisma.TransactionClient, m: Message, requestId
   })
 }
 
-async function charge(tx: Prisma.TransactionClient, c: Context, id: string) {
+async function charge(
+  tx: Prisma.TransactionClient,
+  c: Context,
+  id: string,
+  feature: 'IMAGE_PROCESSING' | 'TEXT_PROCESSING',
+) {
   const { clientId, userId } = c.s
-  const cost = CreditService.getCreditCost('TEXT_PROCESSING')
+  const cost = CreditService.getCreditCost(feature)
   const wallet = await tx.client_credits.updateMany({
     where: { clientId, balance: { gte: cost } },
     data: { balance: { decrement: cost }, totalUsed: { increment: cost }, updatedAt: new Date() },
@@ -38,10 +44,10 @@ async function charge(tx: Prisma.TransactionClient, c: Context, id: string) {
       userId,
       clientName: c.client.companyName,
       type: 'DEDUCT',
-      feature: 'TEXT_PROCESSING',
+      feature,
       amount: cost,
       balance,
-      description: 'WhatsApp address ' + id,
+      description: (feature === 'IMAGE_PROCESSING' ? 'WhatsApp image ' : 'WhatsApp address ') + id,
     },
   })
   return true
@@ -60,9 +66,9 @@ export async function processInput(m: Message, c: Context) {
       if (body) await reply(tx, senderId, m.key, body, id)
     })
   const help =
-    'Send one address per message. Reply to a question or include its WA reference. PENDING, STATUS, RESUME, CONFIRM, CANCEL or NEW. Support: ' +
+    'Send one address per message as text, a photo or a screenshot (JPG or PNG, up to 5 MB). Reply to a question or include its WA reference. PENDING, STATUS, RESUME, CONFIRM, CANCEL or NEW. Support: ' +
     process.env.WA_SUPPORT
-  if (/^(help|hello|hi|hey|start)$/i.test(text)) return answer({ text: help })
+  if (!input.image && /^(help|hello|hi|hey|start)$/i.test(text)) return answer({ text: help })
   const pending = await prisma.whatsapp_order_requests.findMany({
     where: { ...where, status: { notIn: closed }, expires: { gt: new Date() } },
     orderBy: { createdAt: 'desc' },
@@ -82,7 +88,7 @@ export async function processInput(m: Message, c: Context) {
       ids: list.slice(0, 10).map((r) => r.id),
       choices: list.slice(0, 10).map((r) => ({ id: 'SELECT:' + m.id + ':' + r.id, title: title(r) })),
     })
-  if (/^pending$/i.test(text))
+  if (!input.image && /^pending$/i.test(text))
     return pending.length ? choose(pending) : answer({ text: 'No pending requests.' })
 
   let id = m.requestId || text.match(ref)?.[0].toUpperCase()
@@ -116,14 +122,14 @@ export async function processInput(m: Message, c: Context) {
     }
   }
   text = text.replace(ref, '').trim()
-  if (/^new$/i.test(text))
+  if (!input.image && /^new$/i.test(text))
     return answer({ text: 'Start your next message with NEW followed by the new address.' })
-  const cmd = command.test(text) ? text.toUpperCase() : ''
+  const cmd = !input.image && command.test(text) ? text.toUpperCase() : ''
   const parts = splitOrderInput(text.replace(/^new\s+/i, ''), c.rules)
   const addressText = parts.remaining
   const fresh =
     !id &&
-    (/^new\s+/i.test(text) ||
+    (!!input.image || /^new\s+/i.test(text) ||
       (isAddress(addressText) && !pending.some((p) => isPackingList(addressText, p.missing))) ||
       (!pending.length && !cmd && addressText.split(/\s+/).length >= 3 && /\d/.test(addressText)))
   let r = id ? await prisma.whatsapp_order_requests.findFirst({ where: { ...where, id } }) : null
@@ -187,6 +193,18 @@ export async function processInput(m: Message, c: Context) {
   }
   const requestId = r?.id || 'WA' + hash(m.key).slice(0, 12).toUpperCase()
   const d: Fields = r ? open(r.details) : { ...c.defaults }
+  // Only a scoped reply can attach an image to a draft. An unquoted photo
+  // always starts a new request, even when another address is missing a PIN.
+  const image: OrderImage | undefined = input.image ||
+    (d._pendingImage && cmd === 'RESUME' ? JSON.parse(d._pendingImage) : undefined)
+  const feature = image ? 'IMAGE_PROCESSING' : 'TEXT_PROCESSING'
+  const imageFailure = async (message: string) => {
+    await react(c, m.metaId, 'FAILED')
+    return answer({
+      text: message + ' No order was created. Send one clear address as a JPG, PNG (up to 5 MB) or text.',
+    }, r?.id)
+  }
+  if (image && !supportedImage(image)) return imageFailure('Unsupported or invalid image.')
   applyRequirements(d, c.rules)
   const confirm =
     cmd === 'CONFIRM' && !!r && ['AWAITING_CONFIRMATION', 'POSSIBLE_DUPLICATE'].includes(r.status)
@@ -201,26 +219,30 @@ export async function processInput(m: Message, c: Context) {
     changed = patch(supplied, c.options)
     delete d._review
     delete d._original
-  } else if (!cmd || d._original) {
-    text = d._original || text.replace(/^new\s+/i, '')
-    const original = !!d._original
+    delete d._pendingImage
+  } else if (!cmd || d._original || d._pendingImage) {
+    if (d._pendingImage && !image)
+      return answer({ text: 'To process the pending image, send RESUME ' + requestId + ' or CANCEL ' + requestId }, requestId)
+    const original = !input.image && !!(d._original || d._pendingImage)
+    text = original ? d._original || '' : text.replace(/^new\s+/i, '')
     const parsed = original ? splitOrderInput(text, c.rules) : parts
     const remaining = parsed.remaining
     const unanswered = r?.missing.filter((k) => !(k in parsed.fields)) || []
     const simple =
-      r && !original && (!isAddress(remaining) || isPackingList(remaining, unanswered))
+      !image && r && !original && (!isAddress(remaining) || isPackingList(remaining, unanswered))
         ? directAnswer(remaining, unanswered, c.rules) || quick(remaining, unanswered, c.options)
         : null
     if (simple) {
       supplied = simple
       changed = patch(simple, c.options)
-    } else if (remaining) {
+    } else if (remaining || image) {
       if (
         !r?.charged &&
-        !(await CreditService.hasSufficientCredits(clientId, CreditService.getCreditCost('TEXT_PROCESSING')))
+        !(await CreditService.hasSufficientCredits(clientId, CreditService.getCreditCost(feature)))
       ) {
         credits = true
         d._original = text
+        if (image) d._pendingImage = JSON.stringify(image)
       } else {
         if (
           r &&
@@ -237,17 +259,35 @@ export async function processInput(m: Message, c: Context) {
         if (fresh && m.attempts === 1) await react(c, m.metaId, 'PROCESSING')
         let result
         try {
-          result = await extract(remaining, r?.missing || [])
+          const photo = image ? { url: await downloadOrderImage(image), rules: c.rules } : undefined
+          result = await extract(remaining, r?.missing || [], photo)
         } catch (e) {
+          if (image && e instanceof InvalidImage) return imageFailure('Unsupported or invalid image.')
           if (m.attempts < 3) throw e
-          result = { data: {}, ambiguous: true }
+          if (image) return imageFailure('Could not load or read the image.')
+          result = { data: {}, ambiguous: true, source: remaining }
           d._original = text
+        }
+        if (image) {
+          const printed = result.printed
+          const destination = patch(result.data, c.options)
+          if (!printed || result.ambiguous || !['address', 'mobile', 'pincode', 'city', 'state'].some(k => destination[k]))
+            return imageFailure('Could not identify a single readable address.')
+          if (r && ['mobile', 'pincode'].some(k => d[k] && destination[k] && d[k] !== destination[k]))
+            return imageFailure('This photo does not match the pending order. Send a new address separately.')
+          if (printed.conflict || Object.entries(printed.fields).some(([k, v]) =>
+            k in parsed.fields && v !== parsed.fields[k]))
+            return imageFailure('The image and caption contain conflicting details.')
+          parsed.fields = { ...printed.fields, ...parsed.fields }
+          delete d._pendingImage
+          d._source = 'image'
+          if (r && !original) d._corrected = 'yes'
         }
         if (!result.ambiguous) {
           if (d._original) delete d._review
           delete d._original
         }
-        supplied = verifiedExtraction(result.data, remaining)
+        supplied = verifiedExtraction(result.data, result.source)
         // Keep the legacy optional extraction path, but never treat a model
         // guess as proof, even if requirements tighten before booking.
         const extracted = { ...result.data }
@@ -440,7 +480,7 @@ export async function processInput(m: Message, c: Context) {
   await prisma.$transaction(async (tx) => {
     let charged = r?.charged || false
     if (analysis && !charged) {
-      charged = await charge(tx, c, requestId)
+      charged = await charge(tx, c, requestId, feature)
       if (!charged) throw Error('Credit balance changed')
     }
     const data = {
