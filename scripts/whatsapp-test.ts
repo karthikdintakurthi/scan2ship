@@ -953,12 +953,16 @@ async function run() {
   assert.equal((await wallet()).balance, 17)
   // With no client-specific requirements, a clear image alone can book automatically.
   assert.equal((await manage(clientId, { ...enable, courier: 'delhivery', fieldRules: {} })).status, 200)
-  fields = { ...base, mobile: '9000000034', pincode: '636010' }
-  transcript = 'Priya\n123 Main Road\nSalem Tamil Nadu\n9000000034\n636010'
+  // Vision transcribed the whole screenshot but omitted the unlabelled
+  // first-line name and last-line phone from its structured response.
+  fields = { address: '123 Main Road', city: 'Salem', state: 'Tamil Nadu', pincode: '636010' }
+  transcript = 'Priya Kumar\n123 Main Road\nSalem,Tamil Nadu,636010\n9000000034'
   await sendPhoto()
   await drain()
   assert.match(sent.at(-1)!.text, /Order #/)
   assert.equal(bookings, startingBookings + 4)
+  const screenshotOrder = await prisma.orders.findFirstOrThrow({ where: { clientId, mobile: '9000000034' } })
+  assert.equal(screenshotOrder.name, 'Priya Kumar')
   assert.equal((await wallet()).balance, 14)
   assert.equal((await imageCharges()).length, 4)
   assert.equal((await manage(clientId, { ...enable, fieldRules: {}, preventDuplicateReferences: false })).status, 200)
