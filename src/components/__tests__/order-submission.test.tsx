@@ -52,6 +52,49 @@ afterEach(() => {
   jest.restoreAllMocks()
 })
 
+it.each(['', '   ', 'No Name', '  nO   nAmE  ', 'N/A'])('requires a real customer name instead of %p', async name => {
+  change('customer_name', name)
+  await submit()
+  expect(screen.getByRole('alert')).toHaveTextContent(/customer’s name/)
+  expect(screen.getByLabelText(/Customer Name/)).toHaveAttribute('aria-invalid', 'true')
+  expect(post).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem(storageKey)).toBe('original')
+  change('customer_name', '  అంజలి  ')
+  expect(screen.queryByRole('alert')).toBeNull()
+  post.mockResolvedValueOnce(success)
+  await submit()
+  expect(keys()).toEqual(['original'])
+  expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toMatchObject({ name: 'అంజలి', address: 'New street' })
+})
+
+it.each(['text', 'image'])('keeps extracted %s details but clears a previous recipient and requires correction', async source => {
+  post.mockResolvedValueOnce(response(200, {})).mockResolvedValueOnce(response(200, {
+    success: true,
+    formattedAddress: { customer_name: source === 'text' ? 'No Name' : undefined, address: 'Second street' },
+  }))
+  if (source === 'text') {
+    change('addressDetail', 'Second street')
+    fireEvent.click(screen.getByRole('button', { name: /Process Address/ }))
+  } else {
+    fireEvent.change(document.getElementById('imageInput')!, {
+      target: { files: [new File(['address'], 'address.png', { type: 'image/png' })] },
+    })
+  }
+  expect(await screen.findByRole('alert')).toHaveTextContent(/customer’s name/)
+  const input = screen.getByLabelText(/Customer Name/)
+  expect(input).toHaveValue('')
+  expect(input).toHaveFocus()
+  expect(document.getElementById('address')).toHaveValue('Second street')
+  await submit()
+  expect(post.mock.calls.map(([url]) => url)).not.toContain('/api/orders')
+  change('customer_name', 'Priya')
+  post.mockResolvedValueOnce(success)
+  await submit()
+  const orders = post.mock.calls.filter(([url]) => url === '/api/orders')
+  expect(orders).toHaveLength(1)
+  expect(JSON.parse(String(orders[0][1]?.body))).toMatchObject({ name: 'Priya', address: 'Second street' })
+})
+
 it('keeps the draft on cancel and reuses the confirmed key after a lost response', async () => {
   post.mockResolvedValueOnce(completed).mockRejectedValueOnce(new Error('Disconnected')).mockResolvedValueOnce(success)
   await submit()

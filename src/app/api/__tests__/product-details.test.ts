@@ -57,6 +57,24 @@ beforeEach(() => {
 })
 afterEach(() => jest.restoreAllMocks())
 
+it.each([undefined, null, 123, {}, '', '   ', 'No Name', ' no\t NAME ', 'No-Name', 'unknown', 'N/A', '---', '12345'])(
+  'rejects missing customer name %p before booking or debiting the wallet', async name => {
+    const result = await POST(request({ ...validOrder, name, reseller_name: 'Shop', courier_service: 'delhivery' }))
+    expect(result.status).toBe(400)
+    expect((await result.json()).error).toMatch(/customer’s name/)
+    expect(db.shipment_bookings.create).not.toHaveBeenCalled()
+    expect(db.orders.create).not.toHaveBeenCalled()
+    expect(db.client_credits.updateMany).not.toHaveBeenCalled()
+    expect(delhiveryService.createOrder).not.toHaveBeenCalled()
+  },
+)
+
+it('accepts and trims a single customer name with initials', async () => {
+  const result = await POST(request({ ...validOrder, name: '  K. రవి  ' }))
+  expect(result.status).toBe(200)
+  expect(db.orders.create.mock.calls[0][0].data.name).toBe('K. రవి')
+})
+
 it.each([{ finishOnly: true }, { recoveryWaybill: '1234567890' }])('cannot start a new booking from recovery %j', async recovery => {
   const response = await POST(request({ ...validOrder, courier_service: 'delhivery', ...recovery }))
   expect(response.status).toBe(409)

@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { getPickupLocationConfig } from '@/lib/pickup-location-config'
 import { getCourierServiceByValue, validateCourierServiceRestrictions } from '@/lib/courier-service-config'
 import { getOrderConfig, validateOrderData } from '@/lib/order-config'
+import { customerName, customerNameError } from '@/lib/customer-name'
 import { PRODUCT_DETAILS_MAX_LENGTH } from '@/lib/product-details'
 import type { BookingRecovery, CompletedSubmission } from '@/lib/booking-error'
 
@@ -45,6 +46,8 @@ export default function OrderForm() {
   const [currentStep, setCurrentStep] = useState<'idle' | 'creating' | 'completed'>('idle')
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const nameInput = useRef<HTMLInputElement>(null)
+  const [nameError, setNameError] = useState(false)
   
   // Dynamic configuration state
   const [orderConfig, setOrderConfig] = useState<OrderFormConfig | null>(null)
@@ -489,6 +492,34 @@ export default function OrderForm() {
     }
   }
 
+  const applyFormattedAddress = (formatted: Partial<AddressFormData>, source: 'Address' | 'Image') => {
+    const name = customerName(formatted.customer_name)
+    setFormData(prev => ({
+      ...prev,
+      // A new address must never inherit the previous recipient's name.
+      customer_name: name,
+      mobile_number: formatted.mobile_number || prev.mobile_number,
+      address: formatted.address || prev.address,
+      city: formatted.city || prev.city,
+      state: formatted.state || prev.state,
+      pincode: formatted.pincode || prev.pincode,
+      reseller_name: formatted.reseller_name || prev.reseller_name,
+      reseller_mobile: formatted.reseller_mobile || prev.reseller_mobile,
+      tracking_number: formatted.tracking_number || prev.tracking_number,
+    }))
+    setNameError(!name)
+    if (name) {
+      setSuccess(`${source} processed successfully! Form fields have been auto-filled.`)
+      setTimeout(() => setSuccess(''), 5000)
+    } else {
+      setSuccess('')
+      nameInput.current?.focus()
+    }
+    // Programmatic changes do not fire the mobile field's blur handler.
+    if (formatted.mobile_number) checkCustomerOrderHistory(formatted.mobile_number)
+    refreshCredits()
+  }
+
   const processAddress = async () => {
     if (!addressDetail.trim()) {
       setAddressProcessingError('Please enter an address to process')
@@ -532,33 +563,7 @@ export default function OrderForm() {
       const data = await response.json()
       
       if (data.success && data.formattedAddress) {
-        const formatted = data.formattedAddress
-        
-        // Auto-fill form fields with formatted address data
-        setFormData(prev => ({
-          ...prev,
-          customer_name: formatted.customer_name || prev.customer_name,
-          mobile_number: formatted.mobile_number || prev.mobile_number,
-          address: formatted.address || prev.address,
-          city: formatted.city || prev.city,
-          state: formatted.state || prev.state,
-          pincode: formatted.pincode || prev.pincode,
-          reseller_name: formatted.reseller_name || prev.reseller_name,
-          reseller_mobile: formatted.reseller_mobile || prev.reseller_mobile,
-          tracking_number: formatted.tracking_number || prev.tracking_number,
-        }))
-        
-        setSuccess('Address processed successfully! Form fields have been auto-filled.')
-        setTimeout(() => setSuccess(''), 5000)
-
-        // The mobile field was filled programmatically, so it never blurs and the
-        // onBlur lookup won't fire. Run the duplicate check on the AI-extracted number.
-        if (formatted.mobile_number) {
-          checkCustomerOrderHistory(formatted.mobile_number)
-        }
-
-        // Refresh credit balance after successful text processing
-        refreshCredits();
+        applyFormattedAddress(data.formattedAddress, 'Address')
       } else {
         throw new Error(data.error || 'Failed to process address')
       }
@@ -620,32 +625,7 @@ export default function OrderForm() {
       const data = await response.json()
       
       if (data.success && data.formattedAddress) {
-        const formatted = data.formattedAddress
-        
-        // Auto-fill form fields with formatted address data
-        setFormData(prev => ({
-          ...prev,
-          customer_name: formatted.customer_name || prev.customer_name,
-          mobile_number: formatted.mobile_number || prev.mobile_number,
-          address: formatted.address || prev.address,
-          city: formatted.city || prev.city,
-          state: formatted.state || prev.state,
-          pincode: formatted.pincode || prev.pincode,
-          reseller_name: formatted.reseller_name || prev.reseller_name,
-          reseller_mobile: formatted.reseller_mobile || prev.reseller_mobile,
-          tracking_number: formatted.tracking_number || prev.tracking_number,
-        }))
-        
-        setSuccess('Image processed successfully! Form fields have been auto-filled.')
-        setTimeout(() => setSuccess(''), 5000)
-
-        // Same as the text path: the field is filled programmatically, so no blur fires.
-        if (formatted.mobile_number) {
-          checkCustomerOrderHistory(formatted.mobile_number)
-        }
-
-        // Refresh credit balance after successful image processing
-        refreshCredits();
+        applyFormattedAddress(data.formattedAddress, 'Image')
       } else {
         throw new Error(data.error || 'Failed to process image')
       }
@@ -723,6 +703,7 @@ export default function OrderForm() {
     setImagePreview(null)
     setImageProcessingError('')
     setIsDragOver(false)
+    setNameError(false)
     // Clear form - preserve Order Details fields, only reset customer info and tracking number
     setFormData(prev => ({
       ...prev,
@@ -842,9 +823,11 @@ export default function OrderForm() {
     return () => historyAbortRef.current?.abort()
   }, [])
 
+  const processingAddress = isProcessingAddress || isProcessingImage
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (submitting.current) return
+    if (submitting.current || processingAddress) return
     submitting.current = true
     try {
       await submitOrder()
@@ -860,7 +843,14 @@ export default function OrderForm() {
       return
     }
 
-    if (!formData.customer_name || !formData.mobile_number || !formData.address || !formData.pincode || !formData.product_description) {
+    const name = customerName(formData.customer_name)
+    if (!name) {
+      setNameError(true)
+      nameInput.current?.focus()
+      return
+    }
+
+    if (!formData.mobile_number || !formData.address || !formData.pincode || !formData.product_description) {
       setError('Please fill in all required fields')
       return
     }
@@ -968,7 +958,7 @@ export default function OrderForm() {
       }
 
       const orderData = {
-        name: formData.customer_name,
+        name,
         mobile: formData.mobile_number,
         phone: formData.mobile_number, // Use mobile number as phone
         address: formData.address,
@@ -1148,6 +1138,7 @@ export default function OrderForm() {
       'Check View Orders and the courier before starting a new shipment. Discard this submission and reset the form?'
     )) return
     clearSubmission()
+    setNameError(false)
     // Scroll to top of the page for better UX
     window.scrollTo({ top: 0, behavior: 'smooth' })
     
@@ -1537,11 +1528,25 @@ export default function OrderForm() {
                 <input
                   type="text"
                   id="customer_name"
+                  ref={nameInput}
                   value={formData.customer_name}
-                  onChange={(e) => handleInputChange('customer_name', e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  aria-invalid={nameError}
+                  aria-describedby={nameError ? 'customer-name-error' : undefined}
+                  onInvalid={() => setNameError(true)}
+                  onChange={(e) => {
+                    handleInputChange('customer_name', e.target.value)
+                    if (customerName(e.target.value)) setNameError(false)
+                  }}
+                  className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 ${nameError
+                    ? 'border-red-500 focus:ring-red-500'
+                    : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'}`}
                   required
                 />
+                {nameError && (
+                  <p id="customer-name-error" role="alert" className="mt-1 text-sm text-red-700">
+                    {customerNameError}
+                  </p>
+                )}
               </div>
               
               <div>
@@ -1900,9 +1905,9 @@ export default function OrderForm() {
             
             <button
               type="submit"
-              disabled={isProcessing || !selectedPickupLocation || (isDtdcApi && !dtdcPickup)}
+              disabled={isProcessing || processingAddress || !selectedPickupLocation || (isDtdcApi && !dtdcPickup)}
               className={`px-6 py-3 font-medium rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
-                isProcessing || !selectedPickupLocation || (isDtdcApi && !dtdcPickup)
+                isProcessing || processingAddress || !selectedPickupLocation || (isDtdcApi && !dtdcPickup)
                   ? 'bg-gray-400 text-gray-600 cursor-not-allowed'
                   : 'bg-blue-600 text-white hover:bg-blue-700'
               }`}

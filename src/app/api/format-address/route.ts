@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { CreditService } from '@/lib/credit-service'
+import { customerName } from '@/lib/customer-name'
 import { AnalyticsService } from '@/lib/analytics-service'
 import { applySecurityMiddleware, securityHeaders } from '@/lib/security-middleware';
 import { authorizeUser, UserRole, PermissionLevel } from '@/lib/auth-middleware';
@@ -91,7 +92,7 @@ Rules:
 3. IMPORTANT: If the address starts with a name (like "G.subrahmanyam" or "John Doe"), extract that as the customer name
 4. Handle names with initials (like "G.subrahmanyam" → "G. Subrahmanyam")
 5. Format the customer name properly with proper case (e.g., "John Doe" not "john doe" or "JOHN DOE")
-6. If no name is found anywhere in the text, use "No Name"
+6. If the recipient's name is missing or unclear, return an empty string for customer_name. Never invent a name or substitute the reseller.
 7. MOBILE NUMBER EXTRACTION: Look for ALL mobile numbers in the address
 8. If there are multiple mobile numbers mentioned, use the first one as "mobile_number"
 9. Remove any +91, 91, or other country codes, keep only 10 digits
@@ -222,7 +223,9 @@ Examples of special character cleanup:
     }
 
     // Validate the parsed data
-    const requiredFields = ['customer_name', 'mobile_number', 'pincode', 'city', 'state', 'country', 'address']
+    // Keep the other details available for manual completion in Create Order.
+    parsedAddress.customer_name = customerName(parsedAddress.customer_name)
+    const requiredFields = ['mobile_number', 'pincode', 'city', 'state', 'country', 'address']
     for (const field of requiredFields) {
       if (!parsedAddress[field]) {
         return NextResponse.json({ 

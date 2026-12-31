@@ -6,6 +6,7 @@ import AnalyticsService from '@/lib/analytics-service'
 import { CreditService } from '@/lib/credit-service'
 import { WebhookService } from '@/lib/webhook-service'
 import { normalizeProductDetails } from '@/lib/product-details'
+import { customerName, customerNameError } from '@/lib/customer-name'
 import type { AuthenticatedUser } from './auth-middleware'
 import { prisma } from './prisma'
 
@@ -55,6 +56,10 @@ export async function createClientOrder(
     return result({ error: (error as Error).message }, { status: 400 })
   }
 
+  const name = customerName(orderData.name)
+  if (!name) return result({ error: customerNameError }, { status: 400 })
+  orderData.name = name
+
   console.log('📦 [API_ORDERS_POST] Creating order for client ID:', client.id)
 
   const orderCreditCost = CreditService.getCreditCost('ORDER')
@@ -81,7 +86,6 @@ export async function createClientOrder(
 
   // Validate required fields
   const requiredFields = [
-    'name',
     'mobile',
     'address',
     'city',
