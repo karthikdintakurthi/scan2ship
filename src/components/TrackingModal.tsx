@@ -34,12 +34,13 @@ interface TrackingModalProps {
   courierService: string
   orderId: number
   publicMobile?: string
+  trackingCode?: string
   staff?: boolean
   onVerificationExpired?: () => void
 }
 
 export default function TrackingModal({
-  isOpen, onClose, waybillNumber, courierService, orderId, publicMobile, staff = false, onVerificationExpired
+  isOpen, onClose, waybillNumber, courierService, orderId, publicMobile, trackingCode, staff = false, onVerificationExpired
 }: TrackingModalProps) {
   const isDtdc = isDtdcCourier(courierService)
   const supported = isDtdc || isDelhiveryCourier(courierService)
@@ -73,7 +74,7 @@ export default function TrackingModal({
           const response = await fetch(endpoint, {
             method: 'POST', signal,
             headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
-            body: JSON.stringify({ orderId, mobile: publicMobile, awb: waybillNumber })
+            body: JSON.stringify({ orderId, mobile: publicMobile, trackingCode, awb: waybillNumber })
           })
           if (signal.aborted) return
           if (response.status === 401 || (staff && response.status === 403)) {
@@ -142,7 +143,7 @@ export default function TrackingModal({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, staff, isPublic, fallbackUrl, refresh, onVerificationExpired])
+  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, trackingCode, staff, isPublic, fallbackUrl, refresh, onVerificationExpired])
 
   const getStatusIcon = (status: string) => {
     const statusLower = status.toLowerCase()

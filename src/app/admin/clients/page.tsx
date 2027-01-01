@@ -4,12 +4,14 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import TrackingLink from '@/components/TrackingLink';
 import { authenticatedGet } from '@/lib/api-client';
 
 interface Client {
   id: string;
   name: string;
   companyName: string;
+  trackingCode: number;
   email: string;
   phone: string | null;
   address: string | null;
@@ -244,6 +246,7 @@ export default function ViewClientsPage() {
                           <div className="text-sm text-gray-500">
                             ID: {client.id}
                           </div>
+                          {client.isActive && <TrackingLink code={client.trackingCode} />}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">

@@ -3,7 +3,7 @@ import { sendTracking, trackingMessage } from '../template'
 const order = {
   mobile: '+91 98765 43210',
   reseller_name: null,
-  clients: { companyName: 'Our Store' },
+  clients: { companyName: 'Our Store', trackingCode: 4821 },
   courier_service: 'delhivery',
   tracking_id: null,
   delhivery_waybill_number: '0001234',
@@ -13,20 +13,26 @@ test('uses the saved Delhivery waybill and preserves leading zeros', () => {
   expect(trackingMessage(order, 'Delhivery')).toEqual({
     message_id: '57381',
     numbers: '9876543210',
-    variables_values: 'Our Store|Delhivery|0001234|https://app.scan2ship.in/tracking',
+    variables_values: 'Our Store|Delhivery|0001234|https://app.scan2ship.in/tracking/4821?awb=0001234',
   })
+})
+
+test('encodes manual waybills as one query parameter in the fourth template field', () => {
+  const message = trackingMessage({ ...order, tracking_id: 'AB/01', delhivery_waybill_number: null })
+  expect(message?.variables_values.split('|')[3]).toBe('https://app.scan2ship.in/tracking/4821?awb=AB%2F01')
 })
 
 test.each([
   { mobile: '9999999999,8888888888' },
   { mobile: '+1 9876543210' },
+  { clients: { companyName: 'Our Store', trackingCode: 10000 } },
   { tracking_id: 'AWB#1' },
   { tracking_id: 'different' },
   { delhivery_waybill_number: null },
   { delhivery_waybill_number: 'N/A' },
   { delhivery_waybill_number: 'PENDING' },
   { delhivery_waybill_number: 'ABC|DEF' },
-  { clients: { companyName: ' ' } },
+  { clients: { companyName: ' ', trackingCode: 4821 } },
 ])('skips invalid recipients or ambiguous tracking data %j', (fields) => {
   expect(trackingMessage({ ...order, ...fields })).toBeNull()
 })

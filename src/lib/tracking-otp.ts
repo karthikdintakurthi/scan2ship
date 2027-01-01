@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { NextRequest } from 'next/server'
+import type { TrackingClient } from './tracking-client'
 import { prisma } from '@/lib/prisma'
 import { sendMetaTemplate, templateConfig } from './whatsapp/customer-templates'
 import { acceptTemplate } from './whatsapp/template-receipts'
@@ -13,14 +14,24 @@ function digest(...parts: string[]) {
   return createHmac('sha256', secret).update(JSON.stringify(parts)).digest('hex')
 }
 
-function sessionFilter(request: NextRequest, mobile: string) {
-  const token = request.cookies.get(trackingCookie)?.value
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null
-  return { mobileHash: digest('mobile', mobile), sessionHash: digest('session', mobile, token) }
+export function trackingCookieName(client?: TrackingClient) {
+  return client ? `${trackingCookie}-${client.code}` : trackingCookie
 }
 
-export async function remainingTrackingSeconds(request: NextRequest, mobile: string) {
-  const session = sessionFilter(request, mobile)
+// The challenge and browser grant share a row keyed by the verified mobile
+// and internal tenant ID. A renamed cookie cannot transfer a grant.
+function trackingMobileHash(mobile: string, client?: TrackingClient) {
+  return client ? digest('client-mobile', client.clientId, mobile) : digest('mobile', mobile)
+}
+
+function sessionFilter(request: NextRequest, mobile: string, client?: TrackingClient) {
+  const token = request.cookies.get(trackingCookieName(client))?.value
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null
+  return { mobileHash: trackingMobileHash(mobile, client), sessionHash: digest('session', mobile, token) }
+}
+
+export async function remainingTrackingSeconds(request: NextRequest, mobile: string, client?: TrackingClient) {
+  const session = sessionFilter(request, mobile, client)
   if (!session) return 0
   const row = await prisma.tracking_otp.findFirst({
     where: { ...session, sessionExpires: { gt: new Date() } },
@@ -30,12 +41,12 @@ export async function remainingTrackingSeconds(request: NextRequest, mobile: str
   return Math.max(0, Math.ceil((row.sessionExpires.getTime() - Date.now()) / 1000))
 }
 
-export async function verifiedTrackingMobile(request: NextRequest, mobile: string) {
-  return (await remainingTrackingSeconds(request, mobile)) > 0
+export async function verifiedTrackingMobile(request: NextRequest, mobile: string, client?: TrackingClient) {
+  return (await remainingTrackingSeconds(request, mobile, client)) > 0
 }
 
-export async function forgetTrackingMobile(request: NextRequest, mobile: string) {
-  const where = sessionFilter(request, mobile)
+export async function forgetTrackingMobile(request: NextRequest, mobile: string, client?: TrackingClient) {
+  const where = sessionFilter(request, mobile, client)
   if (where)
     await prisma.tracking_otp.updateMany({ where, data: { sessionHash: null, sessionExpires: null } })
 }
@@ -117,10 +128,11 @@ async function otpSender(mobile: string) {
   }
 }
 
-export async function requestTrackingCode(mobile: string, ip: string) {
-  const mobileHash = digest('mobile', mobile)
+export async function requestTrackingCode(mobile: string, ip: string, client?: TrackingClient) {
+  const mobileHash = trackingMobileHash(mobile, client)
   const send = await otpSender(mobile)
-  await reserveSend(mobileHash, ip)
+  // Share paid-send quotas across all links, including the general page.
+  await reserveSend(digest('mobile', mobile), ip)
   const now = new Date()
   await prisma.tracking_otp.deleteMany({
     where: { expiresAt: { lte: now }, OR: [{ sessionExpires: null }, { sessionExpires: { lte: now } }] },
@@ -140,12 +152,12 @@ export async function requestTrackingCode(mobile: string, ip: string) {
   return { challenge, retryAfter: cooldown, expiresIn: codeSeconds }
 }
 
-export async function verifyTrackingCode(mobile: string, challenge: string, code: string, remember = false) {
+export async function verifyTrackingCode(mobile: string, challenge: string, code: string, remember = false, client?: TrackingClient) {
   const days = remember ? trackingRememberDays() : 0
   const expiresIn = days ? days * 86400 : sessionSeconds
   const token = randomBytes(32).toString('hex')
   const current = {
-    mobileHash: digest('mobile', mobile),
+    mobileHash: trackingMobileHash(mobile, client),
     challenge,
     expiresAt: { gt: new Date() },
     attempts: { lt: maxAttempts },

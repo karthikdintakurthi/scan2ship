@@ -4,8 +4,7 @@ import { trackDelhiveryOrder } from '../carrier.server'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 import { trackingMobile, trackingPhoneMatch } from '@/lib/tracking-mobile'
-import { trackingOtpEnabled } from '@/lib/tracking-otp-config'
-import { verifiedTrackingMobile } from '@/lib/tracking-otp'
+import { publicTrackingAccess } from '../../access'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 
@@ -24,13 +23,18 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    if (trackingOtpEnabled() && !(await verifiedTrackingMobile(request, mobile))) {
+    const access = await publicTrackingAccess(request, mobile, body.trackingCode)
+    if (!access) {
       return NextResponse.json({ success: false, code: 'OTP_REQUIRED' }, { status: 401, headers })
     }
     // Match the public mobile search, including reseller orders. Never let a
     // caller choose an account or submit an arbitrary AWB to the carrier.
     const order = await prisma.orders.findUnique({
-      where: { id: orderId, ...trackingPhoneMatch(mobile) },
+      where: {
+        id: orderId,
+        ...trackingPhoneMatch(mobile),
+        ...(access !== 'public' && { clientId: access.clientId, clients: { isActive: true } }),
+      },
       select: { clientId: true, pickup_location: true, courier_service: true, tracking_id: true, delhivery_waybill_number: true }
     })
     if (!order || !isDelhiveryCourier(order.courier_service) || delhiveryWaybill(order) !== awb) {

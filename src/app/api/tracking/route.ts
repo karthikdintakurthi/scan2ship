@@ -1,8 +1,7 @@
 import { maskedMerchant, trackingOrderGroups } from './order-groups'
 import { NextRequest, NextResponse } from 'next/server'
 import { trackingMobile } from '@/lib/tracking-mobile'
-import { trackingOtpEnabled } from '@/lib/tracking-otp-config'
-import { verifiedTrackingMobile } from '@/lib/tracking-otp'
+import { publicTrackingAccess } from './access'
 import { prisma } from '@/lib/prisma'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 
@@ -16,11 +15,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 400 })
     }
     // Gate all response shapes, including legacy summary and exact-reference lookups.
-    if (trackingOtpEnabled() && !(await verifiedTrackingMobile(request, mobile))) {
+    const access = await publicTrackingAccess(request, mobile, body.trackingCode)
+    if (!access) {
       return NextResponse.json(
         { error: 'Verify your mobile number with WhatsApp to see your shipments.', code: 'OTP_REQUIRED' },
         { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
       )
+    }
+    if (access !== 'public') {
+      if (body.view !== 'orders' || body.reference !== undefined || body.awb !== undefined)
+        return NextResponse.json({ error: 'Invalid tracking request.' }, { status: 400 })
+      return await trackingOrderGroups(mobile, body.page ?? 1, access)
     }
     const reference = body.reference ?? ''
     if (typeof reference !== 'string' || reference.trim().length > 128) {

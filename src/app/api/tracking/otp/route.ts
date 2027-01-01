@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { applySecurityMiddleware } from '@/lib/security-middleware'
 import { trackingMobile } from '@/lib/tracking-mobile'
-import { trackingCookie, trackingOtpEnabled } from '@/lib/tracking-otp-config'
-import { forgetTrackingMobile, remainingTrackingSeconds, requestTrackingCode, SendLimit, verifyTrackingCode } from '@/lib/tracking-otp'
+import { resolveTrackingClient } from '@/lib/tracking-client'
+import { trackingOtpEnabled } from '@/lib/tracking-otp-config'
+import { forgetTrackingMobile, remainingTrackingSeconds, requestTrackingCode, SendLimit, trackingCookieName, verifyTrackingCode } from '@/lib/tracking-otp'
 
 const json = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -21,10 +22,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null)
     const mobile = trackingMobile(body?.mobile)
     if (!mobile) return json({ error: 'Enter a valid 10-digit mobile number.' }, 400)
+    const client = await resolveTrackingClient(body.trackingCode)
+    if (client === null) return json({ error: 'Tracking link unavailable.' }, 404)
     if (body.action === 'forget') {
-      await forgetTrackingMobile(request, mobile)
+      await forgetTrackingMobile(request, mobile, client)
       const response = json({ verified: false })
-      response.cookies.set(trackingCookie, '', {
+      response.cookies.set(trackingCookieName(client), '', {
         path: '/api/tracking',
         maxAge: 0,
         httpOnly: true,
@@ -35,14 +38,14 @@ export async function POST(request: NextRequest) {
     }
     if (body.action === 'send') {
       // A valid grant skips both the paid send and its counters. Never renew it on use.
-      const expiresIn = await remainingTrackingSeconds(request, mobile)
+      const expiresIn = await remainingTrackingSeconds(request, mobile, client)
       if (expiresIn > 0) return json({ verified: true, expiresIn })
       const ip =
         request.headers.get('x-vercel-forwarded-for')?.split(',')[0].trim() ||
         request.headers.get('x-real-ip') ||
         request.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
         'unknown'
-      return json(await requestTrackingCode(mobile, ip))
+      return json(await requestTrackingCode(mobile, ip, client))
     }
     if (
       body.action !== 'verify' ||
@@ -52,10 +55,10 @@ export async function POST(request: NextRequest) {
       !/^\d{6}$/.test(body.code)
     )
       return json({ error: 'Enter the six-digit code from WhatsApp.' }, 400)
-    const session = await verifyTrackingCode(mobile, body.challenge, body.code, body.remember === true)
+    const session = await verifyTrackingCode(mobile, body.challenge, body.code, body.remember === true, client)
     if (!session) return json({ error: 'Invalid or expired code. Try again or request a new code.' }, 400)
     const response = json({ verified: true, expiresIn: session.expiresIn })
-    response.cookies.set(trackingCookie, session.token, {
+    response.cookies.set(trackingCookieName(client), session.token, {
       path: '/api/tracking',
       httpOnly: true,
       sameSite: 'strict',

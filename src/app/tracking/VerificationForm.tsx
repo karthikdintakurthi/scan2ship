@@ -5,6 +5,7 @@ import { MessageCircle, ShieldCheck } from 'lucide-react'
 import { trackingMobile } from '@/lib/tracking-mobile'
 
 type Props = {
+  trackingCode?: string
   mobile: string
   rememberDays: number
   changeMobile: (value: string) => void
@@ -12,7 +13,7 @@ type Props = {
   onError: (message: string) => void
 }
 
-export default function VerificationForm({ mobile, rememberDays, changeMobile, onVerified, onError }: Props) {
+export default function VerificationForm({ mobile, trackingCode, rememberDays, changeMobile, onVerified, onError }: Props) {
   const [challenge, setChallenge] = useState('')
   const [code, setCode] = useState('')
   const [remember, setRemember] = useState(rememberDays > 0)
@@ -41,6 +42,7 @@ export default function VerificationForm({ mobile, rememberDays, changeMobile, o
         cache: 'no-store',
         body: JSON.stringify({
           mobile: number,
+          trackingCode,
           action,
           ...(action === 'verify' && { challenge, code, ...(remember && { remember: true }) }),
         }),

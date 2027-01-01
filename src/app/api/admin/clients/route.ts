@@ -59,6 +59,7 @@ export async function GET(request: NextRequest) {
         id: client.id,
         name: client.name,
         companyName: client.companyName,
+        trackingCode: client.trackingCode,
         email: client.email,
         phone: client.phone,
         address: client.address,

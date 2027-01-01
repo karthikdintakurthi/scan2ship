@@ -155,6 +155,7 @@ model client_order_configs {
 }
 
 model clients {
+  trackingCode          Int                    @unique @default(autoincrement())
   dtdc_accounts          dtdc_accounts[]
   id                    String                 @id
   name                  String

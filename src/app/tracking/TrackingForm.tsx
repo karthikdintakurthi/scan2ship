@@ -3,6 +3,7 @@
 import { trackingMobile, courierLink, type TrackingGroup } from '@/lib/tracking-mobile'
 import { sessionSeconds } from '@/lib/tracking-otp-config'
 import { useCallback, useEffect, useState } from 'react'
+import { StaffTrackingLink } from '@/components/TrackingLink'
 import TrackingModal from '@/components/TrackingModal'
 import { isDelhiveryCourier } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
@@ -23,9 +24,10 @@ type TrackingProps = {
   requireOtp: boolean
   rememberDays: number
   staff?: boolean
+  trackingCode?: string
 }
 
-export default function TrackingForm({ requireOtp, rememberDays, staff = false }: TrackingProps) {
+export default function TrackingForm({ requireOtp, rememberDays, trackingCode, staff = false }: TrackingProps) {
   const [verifiedUntil, setVerifiedUntil] = useState(0)
   const [remembered, setRemembered] = useState(false)
   const [mobile, setMobile] = useState('')
@@ -90,7 +92,7 @@ export default function TrackingForm({ requireOtp, rememberDays, staff = false }
           ...(token && { Authorization: `Bearer ${token}` }),
         },
         cache: 'no-store',
-        body: JSON.stringify({ mobile: number, view: 'orders', page: target === 1 ? undefined : target }),
+        body: JSON.stringify({ mobile: number, trackingCode, view: 'orders', page: target === 1 ? undefined : target }),
       })
 
       const data = await response.json().catch(() => null)
@@ -106,7 +108,12 @@ export default function TrackingForm({ requireOtp, rememberDays, staff = false }
         throw new Error(data?.error || 'Unable to retrieve orders. Please try again.')
       }
 
-      const matches = data?.data?.ordersByClient
+      const orders = data?.data?.orders
+      const matches: TrackingGroup[] = trackingCode
+        ? (Array.isArray(orders) && orders.length
+            ? [{ clientName: 'Your shipments', orders }]
+            : [])
+        : data?.data?.ordersByClient
       if (!Array.isArray(matches) || !matches.length)
         throw new Error('No orders found for this mobile number.')
       setPage(target)
@@ -128,7 +135,7 @@ export default function TrackingForm({ requireOtp, rememberDays, staff = false }
       const response = await fetch('/api/tracking/otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'forget', mobile: trackingMobile(mobile) }),
+        body: JSON.stringify({ action: 'forget', trackingCode, mobile: trackingMobile(mobile) }),
       })
       if (!response.ok) throw Error()
       setVerifiedUntil(0)
@@ -170,12 +177,14 @@ export default function TrackingForm({ requireOtp, rememberDays, staff = false }
                 : 'Enter the customer or reseller mobile number to find your shipments.'}
             </p>
           )}
+          {staff && <StaffTrackingLink />}
         </div>
 
         {/* Search Form */}
         <div className="bg-white rounded-lg shadow-md p-6 mb-8">
           {requireOtp && !verifiedUntil ? (
             <VerificationForm
+              trackingCode={trackingCode}
               mobile={mobile}
               rememberDays={rememberDays}
               changeMobile={(value) => {
@@ -400,6 +409,7 @@ export default function TrackingForm({ requireOtp, rememberDays, staff = false }
           <TrackingModal
             {...trackedOrder}
             isOpen
+            trackingCode={trackingCode}
             publicMobile={trackingMobile(mobile)}
             staff={staff}
             onClose={() => setTrackedOrder(null)}

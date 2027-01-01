@@ -1,12 +1,11 @@
-import { trackingMobile } from '@/lib/tracking-mobile'
+import { clientTrackingUrl, isTrackingAwb, trackingMobile } from '@/lib/tracking-mobile'
 
 export const messageId = '57381'
-export const trackingPage = 'https://app.scan2ship.in/tracking'
 
 type Shipment = {
   mobile: string
   reseller_name: string | null
-  clients: { companyName: string }
+  clients: { companyName: string; trackingCode: number }
   courier_service: string
   tracking_id: string | null
   delhivery_waybill_number: string | null
@@ -21,19 +20,19 @@ function label(value?: string | null) {
 }
 
 export function trackingMessage(order: Shipment, serviceName?: string) {
+  const url = clientTrackingUrl(order.clients.trackingCode)
+  if (!url) return null
   const numbers = trackingMobile(order.mobile)
   const merchant = label(order.reseller_name) || label(order.clients.companyName)
   const code = order.courier_service.trim()
   const courier = label(serviceName) || label(code.replace(/_api$/i, '').replace(/_/g, ' '))
   const waybill = order.delhivery_waybill_number?.trim()
   const awb = order.tracking_id?.trim() || waybill
-  if (!numbers || !merchant || !courier || !awb || (waybill && waybill !== awb)) return null
-  if (!/^[a-z0-9][a-z0-9._/-]{0,99}$/i.test(awb) || /^(pending|none|n\/?a|null|undefined|0+)$/i.test(awb))
-    return null
+  if (!numbers || !merchant || !courier || !isTrackingAwb(awb) || (waybill && waybill !== awb)) return null
   return {
     message_id: messageId,
     numbers,
-    variables_values: [merchant, courier, awb, trackingPage].join('|'),
+    variables_values: [merchant, courier, awb, `${url}?awb=${encodeURIComponent(awb)}`].join('|'),
   }
 }
 

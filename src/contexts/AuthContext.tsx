@@ -21,6 +21,7 @@ interface Client {
   id: string;
   name: string;
   companyName: string;
+  trackingCode?: number;
   email: string;
   phone?: string;
   address?: string;

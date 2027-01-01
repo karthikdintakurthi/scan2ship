@@ -16,6 +16,7 @@ jest.mock('next/server', () => ({
   }
 }))
 jest.mock('@/lib/prisma', () => ({ prisma: {
+  clients: { findUnique: jest.fn() },
   orders: { findUnique: jest.fn() },
   pickup_locations: { findMany: jest.fn() }
 } }))
@@ -139,4 +140,27 @@ it('never borrows a different pickup key or forwards carrier errors or mismatche
   jest.mocked(fetch).mockRejectedValueOnce(new Error('Token secret-a'))
     .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ key: 'secret-a' }) } as Response)
   for (let i = 0; i < 3; i++) expect(await (await POST(request())).json()).toEqual(fallback)
+})
+
+it('checks the verified client link and filters the live order by that client before calling the carrier', async () => {
+  const req = { headers: new Headers(), json: async () => ({
+    trackingCode: '4821', clientId: 'other', orderId: 42, mobile: '9876543210', awb: 'ABC123',
+  }) } as NextRequest
+  const findClient = prisma.clients.findUnique as jest.Mock
+  findClient.mockResolvedValue({ id: 'tenant-a' })
+  const findOrder = prisma.orders.findUnique as jest.Mock
+  findOrder.mockResolvedValue(null)
+  jest.mocked(trackingOtpEnabled).mockReturnValue(false)
+  expect((await POST(req)).status).toBe(401)
+  jest.mocked(trackingOtpEnabled).mockReturnValue(true)
+  jest.mocked(verifiedTrackingMobile).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  expect((await POST(req)).status).toBe(401)
+  expect(findOrder).not.toHaveBeenCalled()
+  expect((await POST(req)).status).toBe(404)
+  expect(findClient).toHaveBeenCalledWith({ where: { trackingCode: 4821, isActive: true }, select: { id: true } })
+  expect(verifiedTrackingMobile).toHaveBeenCalledWith(req, '9876543210', { clientId: 'tenant-a', code: '4821' })
+  expect(findOrder.mock.calls[0][0].where).toMatchObject({
+    id: 42, clientId: 'tenant-a', clients: { isActive: true }, OR: expect.any(Array),
+  })
+  expect(fetch).not.toHaveBeenCalled()
 })

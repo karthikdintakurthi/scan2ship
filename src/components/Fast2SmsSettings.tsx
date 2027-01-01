@@ -3,7 +3,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { authenticatedGet, authenticatedPost } from '@/lib/api-client'
-import { messageId, trackingPage } from '@/lib/fast2sms/template'
+import { trackingPage } from '@/lib/tracking-mobile'
+import { messageId } from '@/lib/fast2sms/template'
 
 const endpoint = '/api/admin/fast2sms'
 type Provider = 'meta' | 'fast2sms'
@@ -106,7 +107,7 @@ export default function Fast2SmsSettings() {
               status.metaTemplate ? (
                 <>
                   <p className="font-medium">Meta · {status.metaTemplate}</p>
-                  <p>Template fields in order — merchant, courier, tracking number and {trackingPage}.</p>
+                  <p>Template fields in order — merchant, courier, tracking number and {trackingPage}/[4-digit code]?awb=[AWB].</p>
                 </>
               ) : (
                 <p>Configure the Meta notification sender and utility template on the server first.</p>
@@ -116,7 +117,7 @@ export default function Fast2SmsSettings() {
                 <p className="font-medium">Fast2SMS · tracking #{messageId}</p>
                 <p>
                   Your package from [reseller or company] has been shipped via [courier]. Tracking number:
-                  [AWB]. Track your order: {trackingPage}. Thank you!
+                  [AWB]. Track your order: {trackingPage}/[4-digit code]?awb=[AWB]. Thank you!
                 </p>
               </>
             )}

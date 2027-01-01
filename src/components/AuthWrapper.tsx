@@ -19,7 +19,7 @@ export default function AuthWrapper({ children }: AuthWrapperProps) {
   const auth = useAuth();
 
   // Allow public access to tracking page
-  const isPublicPage = pathname === '/tracking';
+  const isPublicPage = pathname === '/tracking' || /^\/tracking\/[1-9]\d{3}$/.test(pathname ?? '');
 
   // Handle authentication errors gracefully
   useEffect(() => {

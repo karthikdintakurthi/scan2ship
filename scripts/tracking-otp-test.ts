@@ -65,7 +65,7 @@ async function run() {
     assert.equal(await prisma.fast2sms_settings.count(), 0)
     assert.equal(await prisma.orders.count(), 0)
     const clientId = randomUUID()
-    await prisma.clients.create({
+    const firstClient = await prisma.clients.create({
       data: {
         id: clientId,
         name: 'Test',
@@ -291,7 +291,7 @@ async function run() {
     // sees other staff's shipments, but only for their signed-in client.
     process.env.TRACKING_OTP_ENABLED = 'true'
     const otherClient = randomUUID()
-    await prisma.clients.create({ data: {
+    const secondClient = await prisma.clients.create({ data: {
       id: otherClient, name: 'Other', companyName: 'Other Store',
       email: otherClient + '@example.test', updatedAt: new Date(),
     } })
@@ -331,6 +331,99 @@ async function run() {
     assert.equal((await staffTrack(staffRequest(mobile))).status, 401)
     assert.equal(sends.length, sentBefore)
     console.log('PASS staff login, client-wide lookup, tenant isolation, disabled staff and independent public OTP')
+    // Both accounts have orders with identical customer and reseller mobiles.
+    const a = String(firstClient.trackingCode)
+    const b = String(secondClient.trackingCode)
+    assert.match(a, /^[1-9]\d{3}$/)
+    assert.match(b, /^[1-9]\d{3}$/)
+    assert.notEqual(a, b)
+    const scoped = (trackingCode: string) => ({ view: 'orders', trackingCode })
+    const startOtp = (trackingCode: unknown, number = mobile, cookie = '') =>
+      otp(post({ action: 'send', mobile: number, trackingCode }, cookie, '/otp'))
+    await prisma.rate_limits.updateMany({
+      where: { key: { startsWith: 'tracking-otp:' } }, data: { expiresAt: new Date(0) },
+    })
+    for (const invalid of [null, '', '0000', '10000', Number(a), a + ' ', '9999']) {
+      assert.equal((await startOtp(invalid)).status, 404)
+      assert.equal((await lookup(mobile, '', { view: 'orders', trackingCode: invalid })).status, 401)
+    }
+    assert.equal(sends.length, sentBefore)
+    assert.equal((await lookup(mobile, '', scoped(a))).status, 401)
+    async function verifyLink(link: string, other: string, number: string) {
+      const challenge = (await (await startOtp(link, number)).json()).challenge
+      assert(challenge)
+      const code = sends.at(-1)!.variables_values
+      const attempt = (trackingCode: string) => otp(post({
+        action: 'verify', mobile: number, code, challenge, trackingCode, remember: true,
+      }, '', '/otp'))
+      assert.equal((await attempt(other)).status, 400)
+      assert.equal((await verify(challenge, code, number)).status, 400)
+      const verified = await attempt(link)
+      assert.equal(verified.status, 200)
+      const cookie = verified.headers.get('set-cookie')!.split(';')[0]
+      assert(cookie.startsWith('s2s-tracking-' + link + '='))
+      assert.equal((await lookup(number, cookie)).status, 401)
+      assert.equal((await lookup(number, cookie, scoped(other))).status, 401)
+      assert.equal((await lookup(number, cookie.replace('-' + link, '-' + other), scoped(other))).status, 401)
+      assert.equal((await lookup(number, cookie.replace('-' + link, ''))).status, 401)
+      return cookie
+    }
+    const grantA = await verifyLink(a, b, mobile)
+    assert.equal((await startOtp(b)).status, 429)
+    assert.equal((await send()).status, 429)
+    assert.equal((await lookup(reseller, grantA, scoped(a))).status, 401)
+    assert.equal((await lookup(mobile, grantA, { trackingCode: a })).status, 400)
+    assert.equal((await lookup(mobile, grantA, { ...scoped(a), reference: 'OTHER123' })).status, 400)
+    await expireCooldown()
+    const grantB = await verifyLink(b, a, mobile)
+    const grantReseller = await verifyLink(a, b, reseller)
+    const both = grantA + '; ' + grantB
+    for (const [number, link, browser, expected] of [
+      [mobile, a, both, 'TEST123'], [mobile, b, both, 'OTHER123'], [reseller, a, grantReseller, 'TEST123'],
+    ]) {
+      const resumed = await startOtp(link, number, browser)
+      assert.equal((await resumed.json()).verified, true)
+      const response = await lookup('+91 ' + number, browser, { ...scoped(link), clientId: otherClient })
+      assert.equal(response.status, 200)
+      assert.match(response.headers.get('cache-control')!, /no-store/)
+      const json = await response.json()
+      assert.deepEqual(Object.keys(json.data).sort(), ['more', 'orders'])
+      assert.equal(json.data.orders.length, 1)
+      assert.equal(json.data.orders[0].tracking_id, expected)
+      assert.equal(json.data.orders[0].search_type, number === reseller ? 'reseller' : 'customer')
+      assert.doesNotMatch(JSON.stringify(json), /client|merchant|Test Shop|Other Store|••/i)
+      assert.equal((await lookup(number, browser, { ...scoped(link), page: 2 })).status, 404)
+    }
+    assert.equal(sends.length, sentBefore + 3)
+    const { shipmentByAwb } = await import('../src/lib/tracking-client')
+    assert.equal((await shipmentByAwb(a, 'TEST123'))?.id, original.id)
+    assert.equal(await shipmentByAwb(b, 'TEST123'), null)
+    assert.equal(await shipmentByAwb(a, 'OTHER123'), null)
+    assert.equal(await shipmentByAwb(a, 'TEST'), null)
+    assert.equal(await shipmentByAwb(a, ''), null)
+    assert.equal(await shipmentByAwb(a, ['TEST123']), null)
+    await prisma.orders.update({ where: { id: original.id }, data: {
+      tracking_id: 'OLD', delhivery_waybill_number: '000123', reference_number: 'REF123',
+    } })
+    assert.equal(await shipmentByAwb(a, 'OLD'), null)
+    assert.equal(await shipmentByAwb(a, 'REF123'), null)
+    assert.equal((await shipmentByAwb(a, '000123'))?.id, original.id)
+    const { id: _id, products: _products, ...copy } = original
+    await prisma.orders.create({ data: { ...copy, tracking_id: '000123' } })
+    assert.equal(await shipmentByAwb(a, '000123'), null)
+    const revoke = await otp(post({ action: 'forget', trackingCode: a, mobile }, both, '/otp'))
+    assert(revoke.headers.get('set-cookie')!.startsWith('s2s-tracking-' + a + '='))
+    assert.equal((await lookup(mobile, both, scoped(a))).status, 401)
+    assert.equal((await lookup(mobile, both, scoped(b))).status, 200)
+    await prisma.clients.update({ where: { id: otherClient }, data: { isActive: false } })
+    assert.equal((await lookup(mobile, both, scoped(b))).status, 401)
+    assert.equal((await startOtp(b)).status, 404)
+    assert.equal(await shipmentByAwb(b, 'OTHER123'), null)
+    console.log('PASS exact public AWB, tenant, inactive, stale, missing and duplicate shipment checks')
+    process.env.TRACKING_OTP_ENABLED = 'false'
+    assert.equal((await lookup(reseller, grantReseller, scoped(a))).status, 401)
+    assert.equal((await startOtp(a)).status, 404)
+    console.log('PASS four-digit client links, private results, OTP isolation, quota sharing and revocation')
   } finally {
     await prisma.$disconnect()
   }

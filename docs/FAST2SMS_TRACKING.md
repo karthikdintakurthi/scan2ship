@@ -11,13 +11,13 @@ Fast2SMS sends the approved WhatsApp utility template **tracking** (message ID *
 | 1 | Reseller name when present, otherwise the client's company name |
 | 2 | Courier display name for the client, falling back to the order's courier code |
 | 3 | Tracking number or saved Delhivery waybill |
-| 4 | https://app.scan2ship.in/tracking |
+| 4 | [Single-shipment link](TRACKING_OTP.md#client-and-shipment-links) such as `https://app.scan2ship.in/tracking/4821?awb=00123`, which opens without OTP |
 
 The [Fast2SMS template API](https://www.fast2sms.com/help/whatsapp-api-send-template/) accepts a JSON POST with the key in the authorization header. Like the supplied example, the integration uses the template account's connected sender without passing a phone number ID. Before enabling, check that template 57381 belongs to the intended Scan2Ship account and the intended sender is connected. If multiple numbers are connected, Fast2SMS can select a different number. Confirm the display name and delivery eligibility separately from template approval.
 
 ## Activation
 
-1. Apply the checked-in Prisma migration `20261226130000_fast2sms_tracking` and regenerate Prisma Client. The existing Vercel production build does both. Prisma db push alone does not create the database trigger.
+1. Apply the checked-in Prisma migrations through `20270101120000_client_tracking_codes` and regenerate Prisma Client. The existing Vercel production build does both. Prisma db push alone does not create the database trigger.
 2. Check that the deployment has the existing stable server-only `ENCRYPTION_KEY` (at least 32 characters) and `CRON_SECRET` (at least 16 characters). No WhatsApp order intake flag or additional server is required.
 3. As master admin, open **System Settings → WhatsApp tracking alerts**. Save the Fast2SMS API key. It is encrypted at rest and never returned to the browser. This does not activate an inactive integration. Replacing a key preserves the current switch. Retired Fast2SMS credentials are ignored.
 4. Confirm that all participating clients have customer permission for WhatsApp shipment updates. The application does not independently collect per-recipient consent. The switch covers **all clients**, including clients who never use WhatsApp to create orders. Only enable when ready for real, potentially billable messages.

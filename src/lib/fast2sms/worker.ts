@@ -35,7 +35,7 @@ async function dispatch(job: Job): Promise<Result> {
       delhivery_waybill_number: true,
       tracking_status: true,
       delhivery_api_status: true,
-      clients: { select: { companyName: true } },
+      clients: { select: { companyName: true, trackingCode: true } },
     },
   })
   if (

@@ -1,10 +1,20 @@
 # WhatsApp verification for public tracking
 
-With `TRACKING_OTP_ENABLED` unset or set to `false`, the tracking page and API keep their existing mobile lookup. The OTP endpoint returns 404 and sends nothing.
+With `TRACKING_OTP_ENABLED` unset or set to `false`, the general `/tracking` page and API keep their existing mobile lookup. The OTP endpoint returns 404 and sends nothing.
 
-Setting the server flag to `true` requires verification for customers and resellers on `/tracking` and its `/api/tracking` endpoints. This includes direct requests for summaries, references, paginated orders and live tracking. The WhatsApp order pilot and [shipment alerts](FAST2SMS_TRACKING.md) keep their own settings.
+Setting the server flag to `true` requires verification for customers and resellers for mobile lookups on `/tracking` and the matching API endpoints. This includes direct requests for summaries, references, paginated orders and live tracking. The WhatsApp order pilot and [shipment alerts](FAST2SMS_TRACKING.md) keep their own settings.
 
-**Staff tracking.** The signed-in navigation links to `/staff-tracking`. Staff can search a customer or reseller mobile number across their own client's orders, including orders created by other staff and subgroups. The search and live courier endpoints require an active account with read access and use the signed-in user's client ID. They do not send a tracking OTP or use tracking cookies. View Orders and editing permissions are unchanged. Customer shipment messages still link to `/tracking`.
+**Staff tracking.** The signed-in navigation links to `/staff-tracking`. Staff can search a customer or reseller mobile number across their own client's orders, including orders created by other staff and subgroups. The search and live courier endpoints require an active account with read access and use the signed-in user's client ID. They do not send a tracking OTP or use tracking cookies. View Orders and editing permissions are unchanged.
+
+## Client and shipment links
+
+Apply migration `20270101120000_client_tracking_codes` before running the new application or notification worker. Regenerate Prisma Client. Use the SQL migration to backfill existing clients and set the database sequence bounds. Each new client gets a permanent number from 1000 through 9999. The sequence never wraps. Plan to expand the range before 9,000 allocations, allowing for gaps from rolled-back inserts.
+
+- Staff can copy the customer tracking link under **Tracking**. Master admins can copy it from **Clients**. A link such as `/tracking/4821` requires WhatsApp verification for that client. Customer and reseller mobiles both work. A disabled OTP service leaves this page unavailable. The general tracking page keeps its existing behavior.
+- A verified browser can reopen the same client link with the same mobile during its grant. Codes, sessions and the forget action stay separate for each client and for general tracking. Paid-send limits apply across all links.
+- Future shipment alerts use `/tracking/4821?awb=00123`. Anyone who knows both values can view the shipment status and scan times without login or OTP. These links can be forwarded and have no time limit. The AWB can appear in browser history and access logs. Analytics strips the query and replaces the client code with a placeholder.
+- The rate-limited `POST /api/tracking/shipment` accepts only an exact current waybill with a unique match for that active client. It cannot list orders, create a verified session or search by phone or order reference. Live DTDC and Delhivery updates use the stored order's pickup and client. Other couriers and outages show the saved status. The public response excludes names, addresses, phone numbers, locations, credentials and free-form remarks.
+
 
 ## Before enabling
 
@@ -28,7 +38,7 @@ Test delivery in a restricted environment with an authorized recipient before en
 
 ## Behaviour and costs
 
-- Visitors enter their mobile number and select **Track Orders**. The server checks the saved cookie for that number before reserving a send. Valid sessions skip the WhatsApp message and its send limits. Otherwise a code request can incur charges even for numbers without orders. No order search runs before verification. There is no automatic retry or SMS fallback.
+- Visitors enter their mobile number and select **Track Orders**. The server checks the saved cookie for that number before reserving a send. Valid sessions skip the WhatsApp message and its send limits. Otherwise a code request can incur charges even for numbers without orders. Mobile order searches run only after verification. There is no automatic retry or SMS fallback.
 - Codes expire after five minutes and allow five attempts. Successful verification consumes the code. An accepted resend replaces the previous code.
 - Send limits are one request per minute and four per hour per number, twelve per ten minutes per IP and one hundred per hour across the deployment's database. Failed provider calls also use capacity.
 - **Remember this browser** is selected by default at code entry. Successful verification creates an HTTP-only cookie for the configured period (30 days by default). Uncheck it on shared devices for a ten-minute session. Reopening tracking requires entering the same number. Returning visits never extend the grant. Anyone with that browser and number can see orders while the grant remains valid.

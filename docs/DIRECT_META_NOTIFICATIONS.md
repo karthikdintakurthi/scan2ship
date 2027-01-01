@@ -21,11 +21,11 @@ Both senders may share a WABA. The server requires distinct phone IDs. Only sign
    - **Authentication** — `scan2ship_tracking_otp`, with Copy code, a security recommendation and five-minute expiration. Scan2Ship sends the same six digits in the body and button at index 0. See [Meta's authentication template example](https://www.postman.com/meta/whatsapp-business-platform/request/6vkv46u/create-authentication-template-w-otp-copy-code-button).
    - **Utility** — `scan2ship_shipment_update`, with four positional text parameters in the body. Use merchant, courier, tracking number and tracking page URL in that order. Avoid variable headers or buttons. See [Meta's text template example](https://www.postman.com/meta/whatsapp-business-platform/request/o65u5m5/send-message-template-text).
 
-An example utility message is “Your package from {{1}} has shipped via {{2}}. Your tracking number is {{3}}. Track your order at {{4}}. Thank you!” The URL is https://app.scan2ship.in/tracking and contains no customer details.
+An example utility message is “Your package from {{1}} has shipped via {{2}}. Your tracking number is {{3}}. Track your order at {{4}}. Thank you!” The fourth parameter is a [single-shipment link](TRACKING_OTP.md#client-and-shipment-links) such as `https://app.scan2ship.in/tracking/4821?awb=00123`. The recipient can open the status directly without a verification message.
 
 ## Deployment and activation
 
-Apply the Prisma migrations through `20261231010000_direct_meta_notifications` and regenerate Prisma Client. The existing order trigger requires migrations. A schema-only push omits it. The new migration retains existing credentials and pending alerts and adds the provider selection and receipt storage.
+Apply the Prisma migrations through `20270101120000_client_tracking_codes` and regenerate Prisma Client. The existing order trigger requires migrations. A schema-only push omits it. The migrations retain existing credentials and pending alerts and assign a permanent four-digit code to each client.
 
 Set the following **server-only** values in the environment being tested. Keep secrets in the deployment's secret store.
 

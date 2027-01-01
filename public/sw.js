@@ -52,8 +52,8 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   
-  // Skip caching for API requests and external resources
-  if (url.pathname.startsWith('/api/') || 
+  // Keep tracking links, API requests and external resources out of the cache
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/tracking/') ||
       url.origin !== location.origin ||
       request.method !== 'GET') {
     event.respondWith(fetch(request));

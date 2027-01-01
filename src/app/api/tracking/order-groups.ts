@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { delhiveryWaybill, isDelhiveryCourier, isSingleWaybill } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
+import { publicCourierName, type TrackingClient } from '@/lib/tracking-client'
 import { prisma } from '@/lib/prisma'
 import { trackingMobile, trackingPhoneMatch, type TrackingGroup } from '@/lib/tracking-mobile'
 
@@ -15,12 +16,21 @@ export function maskedMerchant(companyName: string | null) {
 
 // The caller validates the mobile and applies its route's access policy.
 // Group by client ID even when different merchants have identical masks.
-export async function trackingOrderGroups(mobile: string, page: unknown, scope: 'public' | { clientId: string }) {
+export async function trackingOrderGroups(
+  mobile: string,
+  page: unknown,
+  scope: 'public' | TrackingClient | { clientId: string },
+) {
   const headers = { 'Cache-Control': 'private, no-store' }
   if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || page > 21474836)
     return NextResponse.json({ error: 'Invalid page.' }, { status: 400, headers })
+  const singleClientLink = scope !== 'public' && 'code' in scope
   const rows = await prisma.orders.findMany({
-    where: { ...trackingPhoneMatch(mobile), ...(scope === 'public' ? {} : { clientId: scope.clientId }) },
+    where: {
+      ...trackingPhoneMatch(mobile),
+      ...(scope !== 'public' && { clientId: scope.clientId }),
+      ...(singleClientLink && { clients: { isActive: true } }),
+    },
     orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
     select: {
       courier_service: true,
@@ -31,7 +41,7 @@ export async function trackingOrderGroups(mobile: string, page: unknown, scope: 
       mobile: true,
       tracking_id: true,
       delhivery_waybill_number: true,
-      clients: { select: { companyName: true } },
+      clients: singleClientLink ? false : { select: { companyName: true } },
     },
     skip: (page - 1) * 100,
     take: 101,
@@ -44,7 +54,7 @@ export async function trackingOrderGroups(mobile: string, page: unknown, scope: 
   const groups = new Map<string, TrackingGroup>()
   for (const row of rows.slice(0, 100)) {
     const group: TrackingGroup = groups.get(row.clientId) ?? {
-      clientName: maskedMerchant(row.clients.companyName),
+      clientName: singleClientLink ? '' : maskedMerchant(row.clients.companyName),
       orders: [],
     }
     const delhivery = isDelhiveryCourier(row.courier_service)
@@ -52,7 +62,7 @@ export async function trackingOrderGroups(mobile: string, page: unknown, scope: 
     const liveTracking = delhivery ? isSingleWaybill(awb) : isDtdcCourier(row.courier_service) && row.tracking_id?.trim()
     group.orders.push({
       ...(liveTracking ? { id: row.id } : {}),
-      courier_service: row.courier_service,
+      courier_service: singleClientLink ? publicCourierName(row.courier_service) ?? 'Shipment' : row.courier_service,
       created_at: row.created_at.toISOString(),
       tracking_status: row.tracking_status,
       tracking_id: awb,
@@ -60,8 +70,7 @@ export async function trackingOrderGroups(mobile: string, page: unknown, scope: 
     })
     groups.set(row.clientId, group)
   }
-  return NextResponse.json(
-    { success: true, data: { ordersByClient: [...groups.values()], more: rows.length > 100 } },
-    { headers },
-  )
+  const results = [...groups.values()]
+  const data = singleClientLink ? { orders: results[0].orders } : { ordersByClient: results }
+  return NextResponse.json({ success: true, data: { ...data, more: rows.length > 100 } }, { headers })
 }

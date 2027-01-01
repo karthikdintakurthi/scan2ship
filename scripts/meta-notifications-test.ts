@@ -135,7 +135,7 @@ async function run() {
   try {
     assert.equal(await prisma.fast2sms_settings.count(), 0)
     assert.equal(await receipts.count(), 0)
-    await prisma.clients.create({
+    const client = await prisma.clients.create({
       data: {
         id: clientId,
         name: 'Shop',
@@ -240,7 +240,7 @@ async function run() {
     assert.deepEqual(alert.template.components, [
       {
         type: 'body',
-        parameters: ['Test Shop', 'manual', 'ABC123', 'https://app.scan2ship.in/tracking'].map((text) => ({
+        parameters: ['Test Shop', 'manual', 'ABC123', 'https://app.scan2ship.in/tracking/' + client.trackingCode + '?awb=ABC123'].map((text) => ({
           type: 'text',
           text,
         })),

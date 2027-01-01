@@ -77,8 +77,9 @@ async function run() {
   try {
     assert.equal(await settings.count(), 0)
     assert.equal(await jobs.count(), 0)
-    for (const id of [clientId, other])
-      await prisma.clients.create({
+    const codes = new Map<string, number>()
+    for (const id of [clientId, other]) {
+      const client = await prisma.clients.create({
         data: {
           id,
           email: id + '@example.test',
@@ -91,6 +92,8 @@ async function run() {
           client_credits: { create: { id: randomUUID(), balance: 50, updatedAt: new Date() } },
         },
       })
+      codes.set(id, client.trackingCode)
+    }
     for (const [role, id] of [
       ['master_admin', master],
       ['client_admin', user],
@@ -171,8 +174,8 @@ async function run() {
       assert.equal(body.numbers, '9000000001')
     }
     assert.deepEqual(calls.map((call) => JSON.parse(String(call.options?.body)).variables_values).sort(), [
-      'Second Shop|Speed|AWB002|https://app.scan2ship.in/tracking',
-      'Seller Shop|Express|AWB001|https://app.scan2ship.in/tracking',
+      'Second Shop|Speed|AWB002|https://app.scan2ship.in/tracking/' + codes.get(other) + '?awb=AWB002',
+      'Seller Shop|Express|AWB001|https://app.scan2ship.in/tracking/' + codes.get(clientId) + '?awb=AWB001',
     ])
     assert.equal((await state(first.id)).state, 'accepted')
     assert((await state(late.id)).requestId)
