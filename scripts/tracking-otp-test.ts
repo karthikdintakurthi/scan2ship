@@ -1,6 +1,7 @@
 // Local integration checks. Use a fresh database. No real provider requests.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { sign } from 'jsonwebtoken'
 import { NextRequest } from 'next/server'
 
 async function run() {
@@ -13,6 +14,7 @@ async function run() {
     NODE_ENV: 'test',
     ENCRYPTION_KEY: randomUUID(),
     TRACKING_OTP_SECRET: randomUUID(),
+    JWT_SECRET: randomUUID(),
     TRACKING_OTP_MESSAGE_ID: '12345',
     WA_ENABLED: 'false',
   })
@@ -37,6 +39,7 @@ async function run() {
   const { prisma } = await import('../src/lib/prisma')
   const { sealKey } = await import('../src/lib/fast2sms/credentials')
   const { POST: track } = await import('../src/app/api/tracking/route')
+  const { POST: staffTrack } = await import('../src/app/api/staff-tracking/route')
   const { POST: otp } = await import('../src/app/api/tracking/otp/route')
   const mobile = '9000000001',
     reseller = '9000000002'
@@ -283,6 +286,51 @@ async function run() {
     console.log(
       'PASS provider failures, IP and global limits, rollback and no order or shipment-alert side effects',
     )
+
+    // A reseller can have the same phone in two clients. Even a child user
+    // sees other staff's shipments, but only for their signed-in client.
+    process.env.TRACKING_OTP_ENABLED = 'true'
+    const otherClient = randomUUID()
+    await prisma.clients.create({ data: {
+      id: otherClient, name: 'Other', companyName: 'Other Store',
+      email: otherClient + '@example.test', updatedAt: new Date(),
+    } })
+    const userId = randomUUID()
+    const colleague = randomUUID()
+    await prisma.users.createMany({ data: [userId, colleague].map(id => ({
+      id, clientId, role: 'child_user', name: 'Staff', email: id + '@example.test', updatedAt: new Date(),
+    })) })
+    const original = await prisma.orders.findFirstOrThrow({ where: { clientId } })
+    await prisma.orders.update({
+      where: { id: original.id }, data: { created_by: colleague, sub_group: 'Other team' },
+    })
+    await prisma.orders.create({ data: {
+      clientId: otherClient, mobile, reseller_mobile: reseller, tracking_id: 'OTHER123',
+      name: 'Other customer', address: 'Other address', city: 'Delhi', state: 'Delhi', country: 'India',
+      pincode: '110001', pickup_location: 'test', weight: 100, total_items: 1, package_value: 10,
+      courier_service: 'Delhivery', updated_at: new Date(),
+    } })
+    const token = sign({ userId }, process.env.JWT_SECRET!, { expiresIn: '5m' })
+    const staffRequest = (number: string) => post(
+      { mobile: number, view: 'orders', clientId: otherClient }, '', '', { authorization: 'Bearer ' + token },
+    )
+    const sentBefore = sends.length
+    assert.equal((await staffTrack(post({ mobile: reseller }, replacedCookie))).status, 401)
+    for (const number of [mobile, reseller]) {
+      assert.equal((await track(staffRequest(number))).status, 401)
+      const response = await staffTrack(staffRequest(number))
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('set-cookie'), null)
+      const groups = (await response.json()).data.ordersByClient
+      assert.equal(groups.length, 1)
+      assert.equal(groups[0].orders.length, 1)
+      assert.equal(groups[0].orders[0].tracking_id, 'TEST123')
+      assert.equal(groups[0].orders[0].search_type, number === mobile ? 'customer' : 'reseller')
+    }
+    await prisma.users.update({ where: { id: userId }, data: { isActive: false } })
+    assert.equal((await staffTrack(staffRequest(mobile))).status, 401)
+    assert.equal(sends.length, sentBefore)
+    console.log('PASS staff login, client-wide lookup, tenant isolation, disabled staff and independent public OTP')
   } finally {
     await prisma.$disconnect()
   }

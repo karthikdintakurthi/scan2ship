@@ -99,6 +99,10 @@ export default function Navigation() {
     ];
   }
 
+  if (currentUser) {
+    navigation.push({ name: 'Tracking', href: '/staff-tracking', current: pathname === '/staff-tracking' })
+  }
+
   if (process.env.NEXT_PUBLIC_WA_ENABLED === 'true' && ['client_admin','user','child_user'].includes(currentUser?.role || '')) {
     navigation.push({name:'WhatsApp',href:'/whatsapp',current:pathname==='/whatsapp'})
   }

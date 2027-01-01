@@ -2,7 +2,9 @@
 
 With `TRACKING_OTP_ENABLED` unset or set to `false`, the tracking page and API keep their existing mobile lookup. The OTP endpoint returns 404 and sends nothing.
 
-Setting the server flag to `true` requires verification for **all customers and resellers** using public tracking. This includes direct API requests for summaries, references and paginated orders. The WhatsApp order pilot and [shipment alerts](FAST2SMS_TRACKING.md) keep their own settings.
+Setting the server flag to `true` requires verification for customers and resellers on `/tracking` and its `/api/tracking` endpoints. This includes direct requests for summaries, references, paginated orders and live tracking. The WhatsApp order pilot and [shipment alerts](FAST2SMS_TRACKING.md) keep their own settings.
+
+**Staff tracking.** The signed-in navigation links to `/staff-tracking`. Staff can search a customer or reseller mobile number across their own client's orders, including orders created by other staff and subgroups. The search and live courier endpoints require an active account with read access and use the signed-in user's client ID. They do not send a tracking OTP or use tracking cookies. View Orders and editing permissions are unchanged. Customer shipment messages still link to `/tracking`.
 
 ## Before enabling
 

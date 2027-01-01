@@ -19,7 +19,13 @@ function labelMerchants(groups: TrackingGroup[]) {
   )
 }
 
-export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp: boolean; rememberDays: number }) {
+type TrackingProps = {
+  requireOtp: boolean
+  rememberDays: number
+  staff?: boolean
+}
+
+export default function TrackingForm({ requireOtp, rememberDays, staff = false }: TrackingProps) {
   const [verifiedUntil, setVerifiedUntil] = useState(0)
   const [remembered, setRemembered] = useState(false)
   const [mobile, setMobile] = useState('')
@@ -47,8 +53,8 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
   const expireVerification = useCallback(() => {
     setVerifiedUntil(0)
     clear()
-    setError('Verification expired. Request a new code to see your shipments.')
-  }, [clear])
+    setError(staff ? 'Access expired. Sign in again to track orders.' : 'Verification expired. Request a new code to see your shipments.')
+  }, [clear, staff])
 
   useEffect(() => {
     if (!verifiedUntil) return
@@ -75,10 +81,13 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
     else setError('')
 
     try {
-      const response = await fetch('/api/tracking', {
+      const token = staff ? localStorage.getItem('authToken') : null
+      if (staff && !token) return expireVerification()
+      const response = await fetch(staff ? '/api/staff-tracking' : '/api/tracking', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(token && { Authorization: `Bearer ${token}` }),
         },
         cache: 'no-store',
         body: JSON.stringify({ mobile: number, view: 'orders', page: target === 1 ? undefined : target }),
@@ -86,6 +95,7 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
 
       const data = await response.json().catch(() => null)
 
+      if (staff && (response.status === 401 || response.status === 403)) return expireVerification()
       if (requireOtp && (data?.code === 'OTP_REQUIRED' || Date.now() >= deadline)) {
         setVerifiedUntil(0)
         clear()
@@ -152,10 +162,12 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
               <p className="text-sm text-gray-500 font-medium">SaaS Logistics Platform</p>
             </div>
           </div>
-          <h2 className="text-2xl font-semibold text-gray-800 mb-2">Track Your Orders</h2>
+          <h2 className="text-2xl font-semibold text-gray-800 mb-2">{staff ? 'Staff Tracking' : 'Track Your Orders'}</h2>
           {!requireOtp && (
             <p className="text-gray-600">
-              Enter the customer or reseller mobile number to find your shipments.
+              {staff
+                ? 'Enter a customer or reseller mobile number to find all matching shipments for your client.'
+                : 'Enter the customer or reseller mobile number to find your shipments.'}
             </p>
           )}
         </div>
@@ -224,9 +236,9 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
                       setMobile(e.target.value)
                       clear()
                     }}
-                    placeholder="Enter your 10-digit mobile number"
+                    placeholder={staff ? 'Enter a 10-digit mobile number' : 'Enter your 10-digit mobile number'}
                     className="w-full px-4 py-3 pl-10 text-gray-900 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    autoComplete="tel"
+                    autoComplete={staff ? 'off' : 'tel'}
                     disabled={loading}
                   />
                   <span className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-lg">
@@ -389,6 +401,7 @@ export default function TrackingForm({ requireOtp, rememberDays }: { requireOtp:
             {...trackedOrder}
             isOpen
             publicMobile={trackingMobile(mobile)}
+            staff={staff}
             onClose={() => setTrackedOrder(null)}
             onVerificationExpired={expireVerification}
           />

@@ -34,11 +34,12 @@ interface TrackingModalProps {
   courierService: string
   orderId: number
   publicMobile?: string
+  staff?: boolean
   onVerificationExpired?: () => void
 }
 
 export default function TrackingModal({
-  isOpen, onClose, waybillNumber, courierService, orderId, publicMobile, onVerificationExpired
+  isOpen, onClose, waybillNumber, courierService, orderId, publicMobile, staff = false, onVerificationExpired
 }: TrackingModalProps) {
   const isDtdc = isDtdcCourier(courierService)
   const supported = isDtdc || isDelhiveryCourier(courierService)
@@ -65,14 +66,17 @@ export default function TrackingModal({
 
       try {
         if (isPublic) {
-          const endpoint = isDtdc ? '/api/tracking/dtdc/public' : '/api/tracking/delhivery/public'
+          const carrier = isDtdc ? 'dtdc' : 'delhivery'
+          const endpoint = staff ? `/api/staff-tracking/${carrier}` : `/api/tracking/${carrier}/public`
+          const token = staff ? localStorage.getItem('authToken') : null
+          if (staff && !token) return onVerificationExpired?.()
           const response = await fetch(endpoint, {
             method: 'POST', signal,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
             body: JSON.stringify({ orderId, mobile: publicMobile, awb: waybillNumber })
           })
           if (signal.aborted) return
-          if (response.status === 401) {
+          if (response.status === 401 || (staff && response.status === 403)) {
             onVerificationExpired?.()
             return
           }
@@ -138,7 +142,7 @@ export default function TrackingModal({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, isPublic, fallbackUrl, refresh, onVerificationExpired])
+  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, staff, isPublic, fallbackUrl, refresh, onVerificationExpired])
 
   const getStatusIcon = (status: string) => {
     const statusLower = status.toLowerCase()
