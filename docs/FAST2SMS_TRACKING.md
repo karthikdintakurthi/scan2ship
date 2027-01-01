@@ -8,7 +8,7 @@ Fast2SMS sends the approved WhatsApp utility template **tracking** (message ID *
 
 | Position | Value |
 | --- | --- |
-| 1 | Reseller name when present, otherwise the client's company name |
+| 1 | Masked reseller name when present, otherwise the masked company name |
 | 2 | Courier display name for the client, falling back to the order's courier code |
 | 3 | Tracking number or saved Delhivery waybill |
 | 4 | [Single-shipment link](TRACKING_OTP.md#client-and-shipment-links) such as `https://app.scan2ship.in/tracking/4821?awb=00123`, which opens without OTP |

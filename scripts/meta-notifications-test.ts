@@ -109,14 +109,14 @@ async function run() {
   }
   const receipts = prisma.whatsapp_template_receipts
   const alerts = prisma.fast2sms_notifications
-  const order = (tracking_id: string) =>
+  const order = (tracking_id: string, reseller: string | null = null) =>
     prisma.orders.create({
       data: {
         clientId,
         name: 'Test',
         mobile,
         reseller_mobile: '9000000002',
-        reseller_name: 'Test | Shop',
+        reseller_name: reseller,
         tracking_id,
         courier_service: 'manual',
         country: 'India',
@@ -230,7 +230,7 @@ async function run() {
     assert.equal((await enable()).status, 200)
     assert.equal((await prisma.fast2sms_settings.findFirstOrThrow()).credential, null)
     assert.equal((await admin({ action: 'enable', provider: 'fast2sms', confirmed: true })).status, 409)
-    const first = await order('ABC123')
+    const first = await order('ABC123', 'Reseller | Store')
     await Promise.all([work(), work()])
     assert.equal(requests.length, 3)
     const alert = JSON.parse(requests[2].body)
@@ -240,7 +240,7 @@ async function run() {
     assert.deepEqual(alert.template.components, [
       {
         type: 'body',
-        parameters: ['Test Shop', 'manual', 'ABC123', 'https://app.scan2ship.in/tracking/' + client.trackingCode + '?awb=ABC123'].map((text) => ({
+        parameters: ['R••••e', 'manual', 'ABC123', 'https://app.scan2ship.in/tracking/' + client.trackingCode + '?awb=ABC123'].map((text) => ({
           type: 'text',
           text,
         })),
@@ -254,6 +254,8 @@ async function run() {
     reply = 'early'
     const second = await order('EARLY')
     await work()
+    assert.equal(JSON.parse(requests[3].body).template.components[0].parameters[0].text, 'T••••p')
+    assert(!requests.some(request => /Test Shop|Reseller/.test(request.body)))
     assert.equal((await job(second.id)).state, 'delivered')
     reply = 'accept'
     const failed = await order('FAILED')

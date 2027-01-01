@@ -1,18 +1,10 @@
 import { NextResponse } from 'next/server'
 import { delhiveryWaybill, isDelhiveryCourier, isSingleWaybill } from '@/lib/delhivery/courier'
 import { isDtdcCourier } from '@/lib/dtdc/courier'
+import { maskedMerchant } from '@/lib/masked-merchant'
 import { publicCourierName, type TrackingClient } from '@/lib/tracking-client'
 import { prisma } from '@/lib/prisma'
 import { trackingMobile, trackingPhoneMatch, type TrackingGroup } from '@/lib/tracking-mobile'
-
-const characters = new Intl.Segmenter('en', { granularity: 'grapheme' })
-
-// Keep the original name and its length out of every public tracking response.
-export function maskedMerchant(companyName: string | null) {
-  const parts = Array.from(characters.segment(companyName?.trim() || ''), part => part.segment)
-  if (parts.length < 2) return 'Merchant'
-  return parts[0] + '••••' + (parts.length >= 4 ? parts[parts.length - 1] : '')
-}
 
 // The caller validates the mobile and applies its route's access policy.
 // Group by client ID even when different merchants have identical masks.

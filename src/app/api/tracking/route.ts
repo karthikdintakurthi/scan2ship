@@ -1,4 +1,5 @@
-import { maskedMerchant, trackingOrderGroups } from './order-groups'
+import { trackingOrderGroups } from './order-groups'
+import { maskedMerchant } from '@/lib/masked-merchant'
 import { NextRequest, NextResponse } from 'next/server'
 import { trackingMobile } from '@/lib/tracking-mobile'
 import { publicTrackingAccess } from './access'

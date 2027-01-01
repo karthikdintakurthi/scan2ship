@@ -107,7 +107,7 @@ export default function Fast2SmsSettings() {
               status.metaTemplate ? (
                 <>
                   <p className="font-medium">Meta · {status.metaTemplate}</p>
-                  <p>Template fields in order — merchant, courier, tracking number and {trackingPage}/[4-digit code]?awb=[AWB].</p>
+                  <p>Template fields in order — masked reseller or company name, courier, tracking number and {trackingPage}/[4-digit code]?awb=[AWB].</p>
                 </>
               ) : (
                 <p>Configure the Meta notification sender and utility template on the server first.</p>
@@ -116,7 +116,7 @@ export default function Fast2SmsSettings() {
               <>
                 <p className="font-medium">Fast2SMS · tracking #{messageId}</p>
                 <p>
-                  Your package from [reseller or company] has been shipped via [courier]. Tracking number:
+                  Your package from [masked reseller or company] has been shipped via [courier]. Tracking number:
                   [AWB]. Track your order: {trackingPage}/[4-digit code]?awb=[AWB]. Thank you!
                 </p>
               </>

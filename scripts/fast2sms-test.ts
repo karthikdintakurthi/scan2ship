@@ -174,8 +174,8 @@ async function run() {
       assert.equal(body.numbers, '9000000001')
     }
     assert.deepEqual(calls.map((call) => JSON.parse(String(call.options?.body)).variables_values).sort(), [
-      'Second Shop|Speed|AWB002|https://app.scan2ship.in/tracking/' + codes.get(other) + '?awb=AWB002',
-      'Seller Shop|Express|AWB001|https://app.scan2ship.in/tracking/' + codes.get(clientId) + '?awb=AWB001',
+      'S••••p|Express|AWB001|https://app.scan2ship.in/tracking/' + codes.get(clientId) + '?awb=AWB001',
+      'S••••p|Speed|AWB002|https://app.scan2ship.in/tracking/' + codes.get(other) + '?awb=AWB002',
     ])
     assert.equal((await state(first.id)).state, 'accepted')
     assert((await state(late.id)).requestId)

@@ -13,8 +13,22 @@ test('uses the saved Delhivery waybill and preserves leading zeros', () => {
   expect(trackingMessage(order, 'Delhivery')).toEqual({
     message_id: '57381',
     numbers: '9876543210',
-    variables_values: 'Our Store|Delhivery|0001234|https://app.scan2ship.in/tracking/4821?awb=0001234',
+    variables_values: 'O••••e|Delhivery|0001234|https://app.scan2ship.in/tracking/4821?awb=0001234',
   })
+})
+
+test.each([
+  ['  Bindu  ', 'B••••u'],
+  ['   |  ', 'O••••e'],
+  ['A', 'Merchant'],
+  ['AB', 'A••••'],
+  ['ABC', 'A••••'],
+  ['श्री | Store', 'श्री••••e'],
+])('masks the reseller or company before constructing the message for %j', (reseller_name, expected) => {
+  const message = trackingMessage({ ...order, reseller_name }, 'Delhivery')
+  expect(message?.variables_values.split('|')).toEqual([
+    expected, 'Delhivery', '0001234', 'https://app.scan2ship.in/tracking/4821?awb=0001234',
+  ])
 })
 
 test('encodes manual waybills as one query parameter in the fourth template field', () => {

@@ -1,3 +1,4 @@
+import { maskedMerchant } from '@/lib/masked-merchant'
 import { clientTrackingUrl, isTrackingAwb, trackingMobile } from '@/lib/tracking-mobile'
 
 export const messageId = '57381'
@@ -32,7 +33,7 @@ export function trackingMessage(order: Shipment, serviceName?: string) {
   return {
     message_id: messageId,
     numbers,
-    variables_values: [merchant, courier, awb, `${url}?awb=${encodeURIComponent(awb)}`].join('|'),
+    variables_values: [maskedMerchant(merchant), courier, awb, `${url}?awb=${encodeURIComponent(awb)}`].join('|'),
   }
 }
 

@@ -19,9 +19,9 @@ Both senders may share a WABA. The server requires distinct phone IDs. Only sign
 2. Verify that the same Meta app is subscribed to the Indian sender's WABA with the `messages` webhook field. Use the existing callback at [Scan2Ship's webhook](https://app.scan2ship.in/api/whatsapp/webhook) and the same app secret and verification token. Preserve the order sender's subscription.
 3. Obtain approval for the templates used by this app. Use the approved template names and exact language codes. The names below are examples.
    - **Authentication** — `scan2ship_tracking_otp`, with Copy code, a security recommendation and five-minute expiration. Scan2Ship sends the same six digits in the body and button at index 0. See [Meta's authentication template example](https://www.postman.com/meta/whatsapp-business-platform/request/6vkv46u/create-authentication-template-w-otp-copy-code-button).
-   - **Utility** — `scan2ship_shipment_update`, with four positional text parameters in the body. Use merchant, courier, tracking number and tracking page URL in that order. Avoid variable headers or buttons. See [Meta's text template example](https://www.postman.com/meta/whatsapp-business-platform/request/o65u5m5/send-message-template-text).
+   - **Utility** — `scan2ship_shipment_update`, with four positional text parameters in the body. Use the masked merchant name, courier, tracking number and tracking page URL in that order. Avoid variable headers or buttons. See [Meta's text template example](https://www.postman.com/meta/whatsapp-business-platform/request/o65u5m5/send-message-template-text).
 
-An example utility message is “Your package from {{1}} has shipped via {{2}}. Your tracking number is {{3}}. Track your order at {{4}}. Thank you!” The fourth parameter is a [single-shipment link](TRACKING_OTP.md#client-and-shipment-links) such as `https://app.scan2ship.in/tracking/4821?awb=00123`. The recipient can open the status directly without a verification message.
+Scan2Ship fills `{{1}}` with the masked reseller name, falling back to the masked company name. For example, “Example Store” becomes “E••••e”. The fourth parameter is a [single-shipment link](TRACKING_OTP.md#client-and-shipment-links) such as `https://app.scan2ship.in/tracking/4821?awb=00123`. The recipient can open the status directly without a verification message.
 
 ## Deployment and activation
 
