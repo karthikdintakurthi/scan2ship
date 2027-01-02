@@ -52,9 +52,7 @@ export async function POST(request: NextRequest) {
           expected: date(result.expected_delivery_date),
           delivered: date(result.delivered_date),
           pickup: date(result.pickup_date),
-          events: result.tracking_events.map(event => ({
-            status: status(event.status) ?? 'Shipment scanned', timestamp: date(event.timestamp),
-          })),
+          events: [], // Keep older shipment links compatible without exposing scans.
         })
       }
     } catch {

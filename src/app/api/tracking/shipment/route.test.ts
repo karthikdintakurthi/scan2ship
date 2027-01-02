@@ -49,7 +49,7 @@ it.each(['Delhivery', 'dtdc_api'])('uses only the matched %s order and returns s
   expect(await response.json()).toEqual({
     awb: '00123', courier: courier === 'Delhivery' ? courier : 'DTDC', status: 'Delivered',
     delivered: '2027-01-01T09:00:00.000Z', pickup: null, expected: null,
-    events: [{ status: 'Picked up', timestamp: '2026-12-31T00:00:00.000Z' }, { status: 'Shipment scanned', timestamp: null }],
+    events: [],
   })
 })
 

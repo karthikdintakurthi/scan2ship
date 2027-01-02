@@ -52,11 +52,14 @@ it('requires login before showing the search and links it from desktop and mobil
 
 it.each(['dtdc', 'delhivery'])('uses staff login for mobile search and live %s scans without OTP', async carrier => {
   respond(results(carrier))
-  respond({ success: true, data: { waybill: 'ABC123', current_status: 'In transit', tracking_events: [] } })
+  respond({ success: true, data: { waybill: 'ABC123', current_status: 'In transit',
+    tracking_events: [{ status: 'Dispatched', location: 'Hub', timestamp: '2026-12-01T14:15:00' }] } })
   renderPage()
   lookup()
   fireEvent.click(await screen.findByRole('button', { name: 'Track Shipment' }))
   expect(await screen.findByText('In transit')).toBeInTheDocument()
+  expect(screen.getByText('Tracking History')).toBeInTheDocument()
+  expect(screen.getByText('Dispatched')).toBeInTheDocument()
   expect(screen.getByText(/Reseller/)).toBeInTheDocument()
   const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
   expect(fetch).toHaveBeenCalledTimes(2)

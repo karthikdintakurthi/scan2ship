@@ -49,7 +49,8 @@ export default function TrackingModal({
   const [error, setError] = useState<string | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [allowFallback, setAllowFallback] = useState(false)
-  const isPublic = publicMobile !== undefined
+  const isMobileLookup = publicMobile !== undefined
+  const showHistory = !isMobileLookup || staff
   const fallbackUrl = isDtdc
     ? `https://www.dtdc.com/track-your-shipment/?awb=${encodeURIComponent(waybillNumber)}`
     : courierLink(courierService, waybillNumber)
@@ -66,7 +67,7 @@ export default function TrackingModal({
       setAllowFallback(false)
 
       try {
-        if (isPublic) {
+        if (isMobileLookup) {
           const carrier = isDtdc ? 'dtdc' : 'delhivery'
           const endpoint = staff ? `/api/staff-tracking/${carrier}` : `/api/tracking/${carrier}/public`
           const token = staff ? localStorage.getItem('authToken') : null
@@ -123,14 +124,14 @@ export default function TrackingModal({
         }
       } catch {
         if (signal.aborted) return
-        if (isPublic) setAllowFallback(true)
-        if (isPublic && isDtdc && fallbackUrl) {
+        if (isMobileLookup) setAllowFallback(true)
+        if (isMobileLookup && isDtdc && fallbackUrl) {
           // A same-tab redirect works even after an async check with popup blocking enabled.
           setError('Continue on DTDC to track this shipment.')
           window.location.assign(fallbackUrl)
           return
         }
-        setError(isPublic
+        setError(isMobileLookup
           ? 'Live Delhivery updates are unavailable. Try again or track on Delhivery.'
           : 'Network error while fetching tracking data')
       } finally {
@@ -143,7 +144,7 @@ export default function TrackingModal({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, trackingCode, staff, isPublic, fallbackUrl, refresh, onVerificationExpired])
+  }, [isOpen, waybillNumber, supported, isDtdc, orderId, publicMobile, trackingCode, staff, isMobileLookup, fallbackUrl, refresh, onVerificationExpired])
 
   const getStatusIcon = (status: string) => {
     const statusLower = status.toLowerCase()
@@ -226,7 +227,7 @@ export default function TrackingModal({
               >
                 Try again
               </button>
-              {isPublic && (isDtdc || allowFallback) && fallbackUrl && (
+              {isMobileLookup && (isDtdc || allowFallback) && fallbackUrl && (
                 <a href={fallbackUrl} target={isDtdc ? undefined : '_blank'} rel="noopener noreferrer" className="ml-4 text-sm text-blue-700 underline">
                   Track on {isDtdc ? 'DTDC' : 'Delhivery'}
                 </a>
@@ -279,34 +280,35 @@ export default function TrackingModal({
                 )}
               </div>
 
-              {/* Tracking Events Timeline */}
-              <div>
-                <h3 className="text-lg font-medium text-gray-900 mb-4">Tracking History</h3>
-                <div className="space-y-4">
-                  {!trackingData.tracking_events.length && <p>No scan history available yet.</p>}
-                  {trackingData.tracking_events.map((event, index) => (
-                    <div key={index} className="flex items-start space-x-3">
-                      <div className="flex-shrink-0 mt-1">
-                        {getStatusIcon(event.status)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center justify-between gap-x-2">
-                          <p className="text-sm font-medium text-gray-900">{event.status}</p>
-                          <p className="text-xs text-gray-500">{formatDate(event.timestamp)}</p>
+              {showHistory && (
+                <div>
+                  <h3 className="text-lg font-medium text-gray-900 mb-4">Tracking History</h3>
+                  <div className="space-y-4">
+                    {!trackingData.tracking_events.length && <p>No scan history available yet.</p>}
+                    {trackingData.tracking_events.map((event, index) => (
+                      <div key={index} className="flex items-start space-x-3">
+                        <div className="flex-shrink-0 mt-1">
+                          {getStatusIcon(event.status)}
                         </div>
-                        {event.status_description && <p className="text-sm text-gray-600 mt-1">{event.status_description}</p>}
-                        <div className="flex items-center text-xs text-gray-500 mt-1">
-                          <MapPin className="w-3 h-3 mr-1" />
-                          <span>{event.location}</span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-x-2">
+                            <p className="text-sm font-medium text-gray-900">{event.status}</p>
+                            <p className="text-xs text-gray-500">{formatDate(event.timestamp)}</p>
+                          </div>
+                          {event.status_description && <p className="text-sm text-gray-600 mt-1">{event.status_description}</p>}
+                          <div className="flex items-center text-xs text-gray-500 mt-1">
+                            <MapPin className="w-3 h-3 mr-1" />
+                            <span>{event.location}</span>
+                          </div>
+                          {event.remarks && (
+                            <p className="text-xs text-gray-500 mt-1 italic">{event.remarks}</p>
+                          )}
                         </div>
-                        {event.remarks && (
-                          <p className="text-xs text-gray-500 mt-1 italic">{event.remarks}</p>
-                        )}
                       </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 

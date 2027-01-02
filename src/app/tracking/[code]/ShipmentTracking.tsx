@@ -12,7 +12,6 @@ type Shipment = {
   pickup?: string
   expected?: string
   delivered?: string
-  events: { status: string; timestamp: string | null }[]
 }
 
 function localTime(value: string) {
@@ -75,19 +74,6 @@ export default function ShipmentTracking({ trackingCode, awb }: { trackingCode: 
               {shipment.pickup && <p className="mt-2">Picked up {localTime(shipment.pickup)}</p>}
               {shipment.delivered ? <p>Delivered {localTime(shipment.delivered)}</p>
                 : shipment.expected && <p>Expected delivery {localTime(shipment.expected)}</p>}
-            </div>
-            <div>
-              <h2 className="mb-4 font-semibold">Tracking history</h2>
-              {!shipment.events.length && <p className="text-sm text-slate-600">No scans available yet.</p>}
-              <ol className="ml-1 border-l border-blue-200">
-                {shipment.events.map((event, index) => (
-                  <li key={index} className="relative pl-5 pb-5 last:pb-0">
-                    <span className="absolute -left-1.5 top-1.5 h-3 w-3 rounded-full bg-blue-600" />
-                    <p className="font-medium">{event.status}</p>
-                    {event.timestamp && <time className="text-sm text-slate-600" dateTime={event.timestamp}>{localTime(event.timestamp)}</time>}
-                  </li>
-                ))}
-              </ol>
             </div>
             {external && shipment.stored && (
               <a className="inline-block font-medium text-blue-700 underline" href={external} rel="noopener noreferrer" target="_blank">

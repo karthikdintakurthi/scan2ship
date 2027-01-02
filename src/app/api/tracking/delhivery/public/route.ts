@@ -53,9 +53,7 @@ export async function POST(request: NextRequest) {
       pickup_date: result.pickup_date,
       expected_delivery_date: result.expected_delivery_date,
       delivered_date: result.delivered_date,
-      tracking_events: result.tracking_events.map(({ status, location, timestamp }) => ({
-        status, location, timestamp
-      }))
+      tracking_events: [], // Older tracking pages expect an array. Scans are staff-only.
     }
     return NextResponse.json({ success: true, data }, { headers })
   } catch {

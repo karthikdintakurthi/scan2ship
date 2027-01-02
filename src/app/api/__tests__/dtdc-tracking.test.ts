@@ -221,7 +221,7 @@ describe('public DTDC tracking', () => {
     expect(await (await lookup()).json()).toMatchObject({ success: true })
   })
 
-  it('uses the linked booking and omits private carrier fields from the timeline', async () => {
+  it('uses the linked booking and omits scan history and private carrier fields', async () => {
     db.dtdc_bookings.findUnique.mockResolvedValue({ awb: 'ABC123', account: account(false) })
     jest.mocked(fetch).mockResolvedValueOnce({
       ok: true, status: 200, json: async () => ({
@@ -234,7 +234,7 @@ describe('public DTDC tracking', () => {
     expect(db.dtdc_accounts.findFirst).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('dtdcstagingapi.dtdc.com/'),
       expect.objectContaining({ headers: expect.objectContaining({ 'x-access-token': 'test-token' }) }))
-    expect(result.data.tracking_events).toEqual([{ status: 'Picked up', location: 'Pune', timestamp: '' }])
+    expect(result.data).toMatchObject({ current_status: 'In Transit', tracking_events: [] })
     expect(JSON.stringify(result)).not.toMatch(/private|test-token|booking-key|credentials/)
   })
 

@@ -48,7 +48,7 @@ beforeEach(() => {
   findPickup.mockResolvedValue([{ delhiveryApiKey: 'secret-a' }])
 })
 
-it('uses the stored account and pickup, restricts phone scope, and sends only public fields newest first', async () => {
+it('uses the stored account and pickup, restricts phone scope, and sends only the summary', async () => {
   jest.mocked(trackingOtpEnabled).mockReturnValue(true)
   jest.mocked(verifiedTrackingMobile).mockResolvedValue(true)
   carrier({
@@ -79,10 +79,7 @@ it('uses the stored account and pickup, restricts phone scope, and sends only pu
     waybill: '123', current_status: 'In Transit', current_location: 'Hub',
     origin: 'Delhi', destination: 'Chennai', pickup_date: '2026-01-01',
     expected_delivery_date: '2026-01-04', delivered_date: null,
-    tracking_events: [
-      { status: 'Dispatched', location: 'Hub', timestamp: '2026-01-02T01:00:00' },
-      { status: 'Picked up', location: 'Delhi', timestamp: '2026-01-01T07:00:00' }
-    ]
+    tracking_events: []
   } })
 })
 

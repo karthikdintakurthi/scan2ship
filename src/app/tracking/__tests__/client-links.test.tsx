@@ -28,10 +28,11 @@ afterEach(() => {
 })
 
 it('opens only the linked shipment directly without login, mobile, cookie or OTP', async () => {
-  respond({ awb: '00123', courier: 'Delhivery', status: 'In transit', events: [{ status: 'Picked up' }] })
+  respond({ awb: '00123', courier: 'Delhivery', status: 'In transit', expected: '2027-01-01T09:00:00Z', events: [{ status: 'Dispatched' }] })
   render(<AuthWrapper>{await page('00123')}</AuthWrapper>)
   expect(await screen.findByText('In transit')).toBeInTheDocument()
-  expect(screen.getByText('Picked up')).toBeInTheDocument()
+  expect(screen.getByText(/Expected delivery .*2027/)).toBeInTheDocument()
+  expect(screen.queryByText(/Tracking history|Dispatched|No scans/i)).toBeNull()
   expect(screen.queryByText(/OTP|Mobile Number|merchant|private/i)).toBeNull()
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(fetch).toHaveBeenCalledWith('/api/tracking/shipment', expect.objectContaining({

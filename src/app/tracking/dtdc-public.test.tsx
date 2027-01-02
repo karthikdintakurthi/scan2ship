@@ -33,24 +33,28 @@ it('offers tracking on demand for DTDC variants and Delhivery only when a waybil
 
 it('loads and refreshes the selected shipment with the original search number without a login', async () => {
   await search()
-  const data = { waybill: 'AWB2', current_status: 'In Transit', tracking_events: [] }
+  const data = { waybill: 'AWB2', current_status: 'In Transit', expected_delivery_date: '2026-12-04', tracking_events: [] }
   respond({ success: true, data })
   fireEvent.click(screen.getByRole('button', { name: 'AWB2' }))
   expect(await screen.findByText('In Transit')).toBeInTheDocument()
+  expect(screen.getByText('Expected Delivery')).toBeInTheDocument()
+  expect(screen.queryByText(/tracking history|no scan history/i)).toBeNull()
   expect(fetch).toHaveBeenLastCalledWith('/api/tracking/dtdc/public', expect.objectContaining({
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ orderId: 3, mobile, awb: 'AWB2' })
   }))
-  respond({ success: true, data: { ...data, current_status: 'Delivered' } })
+  respond({ success: true, data: { ...data, current_status: 'Delivered', delivered_date: '2026-12-04' } })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText('Delivered')).toBeInTheDocument()
+  expect(screen.getByText('Delivered Date')).toBeInTheDocument()
+  expect(screen.queryByText(/tracking history|no scan history/i)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Close tracking' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('Mobile Number'), { target: { value: '9999999999' } })
   expect(screen.queryByText('AWB2')).not.toBeInTheDocument()
 })
 
-it('shows Delhivery scans and refreshes the same order inside the tracking page', async () => {
+it('shows the Delhivery summary without history even if the response includes scans', async () => {
   await search()
   const data = {
     waybill: 'AWB5', current_status: 'Out for delivery', current_location: 'Hyderabad',
@@ -60,8 +64,8 @@ it('shows Delhivery scans and refreshes the same order inside the tracking page'
   fireEvent.click(screen.getByRole('button', { name: 'AWB5' }))
   expect(await screen.findByText('Out for delivery')).toBeInTheDocument()
   expect(screen.getByRole('dialog')).toHaveTextContent('Delhivery Package Tracking')
-  expect(screen.getByText('Dispatched')).toBeInTheDocument()
-  expect(screen.getByText('Chennai')).toBeInTheDocument()
+  expect(screen.getByText('Hyderabad')).toBeInTheDocument()
+  expect(screen.queryByText(/Tracking History|Dispatched|Chennai/)).toBeNull()
   expect(fetch).toHaveBeenLastCalledWith('/api/tracking/delhivery/public', expect.objectContaining({
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ orderId: 6, mobile, awb: 'AWB5' })
@@ -69,6 +73,7 @@ it('shows Delhivery scans and refreshes the same order inside the tracking page'
   respond({ success: true, data: { ...data, current_status: 'Delivered' } })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText('Delivered')).toBeInTheDocument()
+  expect(screen.queryByText(/Tracking History|Dispatched|Chennai/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Close tracking' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.getByText('AWB5')).toBeInTheDocument()
